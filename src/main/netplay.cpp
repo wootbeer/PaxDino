@@ -170,6 +170,7 @@ namespace {
     trw::netplay::Lobby lobby = trw::netplay::Lobby::Idle;
     std::string lobby_error;
     trw::config::SharedSettings welcome_settings{}; // the joiner: the host's
+    bool hello_look_spring = false; // the joiner: its Look Spring Override as its Hello sent it
     std::chrono::steady_clock::time_point lobby_started, last_hello, last_ready;
     bool welcomed = false;     // the joiner has the host's settings
     bool accepted = false;     // the joiner has accepted them (Ready sent)
@@ -866,7 +867,8 @@ namespace {
         else if (type == Hello) {
             // Control settings are each player's own: the joiner's goes along,
             // and whether it brings a Controller Pak (hash: what it comes to).
-            packet.settings.look_spring = trw::config::get_look_spring_override(0) ? 1 : 0;
+            hello_look_spring = trw::config::get_look_spring_override(0);
+            packet.settings.look_spring = hello_look_spring ? 1 : 0;
             read_own_pak();
             packet.count = own_pak ? 1 : 0;
             packet.hash = own_pak ? own_pak_hash : 0;
@@ -1473,7 +1475,7 @@ namespace {
                 trw::config::SharedSettings start_settings = sane_settings(packet.settings);
                 bool own_look_spring = (start_settings.look_spring >> packet.assigned) & 1;
                 if (!same_settings(start_settings, welcome_settings) ||
-                    own_look_spring != trw::config::get_look_spring_override(0)) {
+                    own_look_spring != hello_look_spring) {
                     lobby = trw::netplay::Lobby::Failed;
                     lobby_error = "The host's settings changed after you joined. Join again to see the new ones.";
                     return;

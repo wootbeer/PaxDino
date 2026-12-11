@@ -5,6 +5,122 @@ PROGRESS.md has the short version.
 
 # Log
 
+## 2026-12-11, round 202: the launcher freeze, found
+
+hang_log.txt from the user (about 1 start in 5, dragging the ROM on): the
+main thread waits on a lock (PaxDino+0x46d451 from the runtime's loop),
+while the RT64 Present thread is inside USER32 from main.cpp code
+(PaxDino+0xafac8): launcher_update's bring-to-front (d0f0fa5, in 0.1.8 and
+0.1.9), BringWindowToTop/SetForegroundWindow with AttachThreadInput. The
+launcher update runs on the render thread; those calls wait for the
+window's thread (main), which was waiting on the render thread. Now
+launcher_update only sets bring_to_front_requested, and update_gfx (the
+main thread's loop, the window's thread) does it.
+
+## 2026-12-11, round 201: hang_log.txt
+
+The user's "crash right after the launcher shows" is a hang: Event Viewer
+says PaxDino "stopped interacting with Windows and was closed" (Application
+Hang, no crash_log.txt). Not every time; seen with the 3b42b9a and later
+test builds. Nothing changed since 27bdae5 runs while the launcher sits
+there, so it may be older. To find where it waits, a Hang Watch thread
+(Windows) checks the game's window every second with IsHungAppWindow; after
+5 hung checks in a row it writes hang_log.txt (beside crash_log.txt, and to
+trw_log.txt): each thread's name and host call stack from its context
+(stopped only to read the context; walked by the unwind data, as the crash
+filter does), game functions marked, the main thread noted. Once per hang.
+
+## 2026-12-11, round 200: no assets folder, a log that can't be opened
+
+The 0.1.10 test build on Windows: double-clicking PaxDino.exe in one folder
+did nothing and wrote no trw_log.txt; unzipped into a full folder it ran.
+On Linux, with no assets/ beside it, the game aborts in
+recompui::init_styling as the window opens (on Windows, 0xE0545201). main
+now checks for assets/ after the arguments and says so in a message box
+(cli::tell): "PaxDino can't find its assets folder. Unzip the whole download
+into one folder and run PaxDino from there."
+- Windows: if trw_log.txt can't be opened, stderr/stdout go to NUL.
+  freopen closes the stream first, and a write to a closed one is an
+  invalid parameter (0xE0545202) with nothing written.
+- Crash handler: the report to stderr is skipped when stderr has no file,
+  so crash_log.txt is still written.
+
+## 2026-12-11, round 199: gap check and cleanup
+
+A read-only review of everything since 0.1.8 (96e6a43..HEAD), then fixes:
+- Restart (and Leave Game) share trw::restart::start_again(argument):
+  Restart starts the game with no arguments (its own command line again
+  undid menu changes: --graphics-api, and re-ran --host/--join/--rom/
+  --boot); Leave Game with --netplay. Both clear the PAXDINO_NETPLAY and
+  PAXDINO_AUTOSTART test variables.
+- Windows: main() takes its arguments from CommandLineToArgvW as UTF-8 (the
+  ANSI argv lost --rom paths with other letters).
+- AppImage: a relative --rom path is taken from OWD (AppRun moves to its
+  own folder first).
+- --rom=FILE and --join=CODE; a lone non-dash argument is the ROM (dropped
+  on the exe; 0.1.9 refused it). --boot with --netplay/--host/--join is an
+  error: boot started before the Netplay screen opened.
+- cli::tell: Linux writes stderr only (it printed twice).
+- Netplay: the joiner checks the Start's look spring bit against what its
+  Hello sent (hello_look_spring), not the live setting.
+- Crash handler: SetThreadStackGuarantee per thread
+  (trw_crash_handler_thread_start), on the main thread and on each game
+  thread as it starts (get_game_thread_name runs there).
+- Windows: main moves to the exe's folder first. A ROM dragged onto
+  PaxDino.exe started it elsewhere (no assets, no trw_log.txt where
+  expected; it aborted, 0xE0545201). A relative --rom path is taken from
+  the folder it was started in (started_in; OWD in the AppImage).
+- Device lost: the reason is left out when 0 (Vulkan).
+- BUILDING.md: N64Recomp is build/N64Recomp(.exe). README: Restart and the
+  command line in Features; dropping the ROM, --NAME alone, not with --boot,
+  "not saved unless changed in the menu".
+
+Left: --help or a bad argument on a new install still makes portable.txt
+and the settings (harmless: they're where a normal start puts them). The
+Windows package script has no aspMain check (the ROM check is there).
+
+Tested on Linux: the argument cases, a relative ROM path, Restart (the new
+process has no arguments), a full boot from the ROM, and the netplay sync
+test (host and joiner over 127.0.0.1, 783 frames the same). The Windows-only
+parts (UTF-8 arguments, stack guarantee, log file) are not compiled here.
+
+## 2026-12-11, round 198: About
+
+About in the launcher, between Add to Steam and Exit: a prompt with the
+version, "by wootbeer", the credits (the README's, shorter; PromptFont's
+line as its README asks) and a "wootbeer on GitHub" button
+(SDL_OpenURL). Plain text: recompui's prompt shows markup as written, and
+has no line breaks. README: "By wootbeer" under the intro; SDL, RmlUi,
+SDL_GameControllerDB and PromptFont added to Credits.
+
+Checked here in the launcher (no ROM in this container: linked with a
+stand-in for the game's entry point, launcher only).
+
+## 2026-12-08, round 197: DS4Windows crash on launch (issue 7)
+
+A PS5 controller through DS4Windows, without HidHide: SDL saw the real
+controller twice ("PS4 Controller", same GUID) plus DS4Windows' virtual
+Xbox 360 one, and the game closed on launch right after the graphics device
+came up (no crash log). With HidHide hiding the real one, fine.
+
+Two identical virtual PS4 pads plus an Xbox 360 one (SDL virtual joysticks,
+a temporary test hook) worked here, in the launcher and in game, so our own
+controller code handles them. The reporter then started 0.1.9 with
+SDL_JOYSTICK_HIDAPI_PS4=0 and SDL_JOYSTICK_HIDAPI_PS5=0 set: no crash, the
+real controller shown as "Wireless Controller" through Windows' generic
+path. So the crash is in SDL's HIDAPI PlayStation driver opening a
+controller DS4Windows already has.
+
+Fix: on Windows, if DS4Windows.exe is running before SDL starts, those two
+hints are set to 0 (logged). The environment still wins. Players without
+DS4Windows keep the HIDAPI driver (rumble, gyro, lights). The reporter
+confirmed it on a test build: no crash with or without HidHide, a second
+controller plugged in while playing, multiplayer and the campaign.
+
+Their log also showed trw_log.txt garbled on Windows: stderr was opened
+with "w" and stdout with "a", each with its own place in the file, so one
+wrote over the other. Now the file is emptied once and both append.
+
 ## 2026-11-23, round 196: Restart button
 
 Ported from snprecomp. `lib-patches/RecompFrontend/0020-restart-button.patch`

@@ -2,6 +2,39 @@
 
 ## [Unreleased]
 
+## [0.1.10 Beta] - 2026-12-11
+
+### Added
+- About in the launcher, with credits and a link to my GitHub
+- Dropping the ROM onto PaxDino loads it, like `--rom`
+- On Windows, if the game stops responding, hang_log.txt says where it's
+  stuck
+
+### Changed
+- Restart starts the game fresh, without the command line it was started
+  with (so a setting changed in the menu sticks, and `--host` doesn't host
+  again)
+- `--boot` together with `--netplay`, `--host` or `--join` now says so
+  instead of ignoring the netplay part
+
+### Fixed
+- `--rom` with a ROM next to the AppImage, or with accented letters in the
+  path on Windows
+- `--rom=FILE` and `--join=CODE` work like `--rom FILE` and `--join CODE`
+- `--help` printed twice in a Linux terminal
+- Netplay could say the host's settings changed if you changed Look Spring
+  Override while waiting in the lobby
+- Crash logs for stack overflows in the game itself, not just the launcher
+- With DS4Windows running, the game closed on launch unless HidHide was
+  hiding the controller
+- trw_log.txt could have lines written over each other on Windows
+- On Windows the game could now and then freeze right as the launcher
+  showed
+- Starting PaxDino without its assets folder (from inside the zip, say)
+  crashed; now it says what's missing
+
+Everyone in a netplay match needs 0.1.10.
+
 ## [0.1.9 Beta] - 2026-11-23
 
 ### Added

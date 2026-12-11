@@ -220,7 +220,20 @@ namespace {
 bool trw::cli::parse(int argc, char** argv, std::string& error) {
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
+        // --join=CODE and --rom=FILE as well as --join CODE.
+        std::string inline_value;
+        bool has_inline_value = false;
+        if (arg.rfind("--join=", 0) == 0 || arg.rfind("--rom=", 0) == 0) {
+            size_t eq = arg.find('=');
+            inline_value = arg.substr(eq + 1);
+            has_inline_value = true;
+            arg.resize(eq);
+        }
         auto next = [&](std::string& into) {
+            if (has_inline_value) {
+                into = inline_value;
+                return true;
+            }
             if (i + 1 >= argc) {
                 error = arg + " needs a value";
                 return false;
@@ -266,10 +279,18 @@ bool trw::cli::parse(int argc, char** argv, std::string& error) {
             }
             parsed.settings.emplace_back(name, value);
         }
+        else if (parsed.rom.empty() && !arg.empty() && arg[0] != '-') {
+            // A file on its own (a ROM dropped on PaxDino): as --rom.
+            parsed.rom = arg;
+        }
         else {
             error = "unknown argument: " + arg;
             return false;
         }
+    }
+    if (parsed.boot && (parsed.netplay || parsed.host || !parsed.join.empty())) {
+        error = "--boot can't go with --netplay, --host or --join (they open the Netplay screen)";
+        return false;
     }
     return true;
 }
@@ -374,8 +395,6 @@ void trw::cli::tell(const std::string& title, const std::string& text) {
     }
     MessageBoxA(nullptr, text.c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
 #else
-    (void)title;
-    fprintf(stdout, "%s\n", text.c_str());
-    fflush(stdout);
+    (void)title; // on stderr already, the terminal's
 #endif
 }

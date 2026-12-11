@@ -1,6 +1,6 @@
 // Crash reporting. On a fatal exception, writes crash_log.txt to the working
-// directory (the exe's folder when launched from Explorer; beside the AppImage
-// on Linux) and stderr:
+// directory (the exe's folder on Windows; beside the AppImage on Linux) and
+// stderr:
 // - the exception and its offset in the exe (as Event Viewer reports it)
 // - the recompiled game function that faulted, by N64 address
 // - for memory faults, the N64 address being accessed
@@ -12,6 +12,8 @@
 //   points at its context, and the player list
 // - N64 memory, to crash_rdram.bin
 // Release builds have no console, so a message box points testers at the log.
+// On Windows a hang watch also writes hang_log.txt (every thread's stack)
+// when the game's window stops responding.
 #include <algorithm>
 #include <atomic>
 #include <cinttypes>
@@ -26,6 +28,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <tlhelp32.h>
 #include <csignal>
 #elif defined(__linux__)
 #include <csignal>
@@ -302,6 +305,9 @@ namespace {
         if (top > sp) {
             words = std::min<uintptr_t>(top - sp, 0x10000) / sizeof(uintptr_t);
         }
+#if defined(_WIN32)
+        if (_fileno(stderr) >= 0) // a closed stderr would fail here, before crash_log.txt
+#endif
         report(stderr, what, pc, module_base, has_access, access, write, stack, words);
         if (FILE* f = fopen(log_path.c_str(), "w")) {
             report(f, what, pc, module_base, has_access, access, write, stack, words);
@@ -461,6 +467,156 @@ namespace {
             "PaxDino: Rage Wars Recomp", MB_OK | MB_ICONERROR);
         return EXCEPTION_CONTINUE_SEARCH;
     }
+
+    // The hang watch. Windows says a window "stopped interacting" once its
+    // thread hasn't taken messages for a few seconds, and when the player
+    // closes it there's no crash and no report. Every second this looks at
+    // the game's window; once Windows has called it hung for 5 checks in a
+    // row, it writes hang_log.txt: every thread's name and host call stack
+    // (game functions marked), read with the thread stopped for a moment.
+    // Once per hang; a window that recovers can be reported again.
+    DWORD main_thread_id = 0;
+    std::string hang_log_path = "hang_log.txt";
+
+    BOOL CALLBACK find_own_window(HWND hwnd, LPARAM out) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (pid == GetCurrentProcessId() && IsWindowVisible(hwnd) && GetWindow(hwnd, GW_OWNER) == nullptr) {
+            *reinterpret_cast<HWND*>(out) = hwnd;
+            return FALSE;
+        }
+        return TRUE;
+    }
+
+    // Up to max_host_frames frames of a stopped thread, from its context.
+    int walk_stack(CONTEXT c, uintptr_t* frames) {
+        int count = 0;
+        while (count < max_host_frames && c.Rip != 0) {
+            frames[count++] = (uintptr_t)c.Rip;
+            DWORD64 image_base = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &image_base, nullptr);
+            if (fn != nullptr) {
+                if (!readable((uintptr_t)c.Rsp, 0x100)) break;
+                PVOID handler_data = nullptr;
+                DWORD64 frame = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image_base, c.Rip, fn, &c, &handler_data, &frame, nullptr);
+            }
+            else {
+                if (!readable((uintptr_t)c.Rsp, sizeof(DWORD64))) break;
+                c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp);
+                c.Rsp += sizeof(DWORD64);
+            }
+        }
+        return count;
+    }
+
+    void write_hang_log() {
+        struct Stack {
+            DWORD id;
+            char name[128];
+            int count;
+            uintptr_t frames[max_host_frames];
+        };
+        std::vector<DWORD> ids;
+        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) {
+            return;
+        }
+        THREADENTRY32 entry{};
+        entry.dwSize = sizeof(entry);
+        for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+            if (entry.th32OwnerProcessID == GetCurrentProcessId() && entry.th32ThreadID != GetCurrentThreadId()) {
+                ids.push_back(entry.th32ThreadID);
+            }
+        }
+        CloseHandle(snapshot);
+        // Everything that could need a lock another thread holds (the heap,
+        // the loader) is done with no thread stopped: only the context is
+        // read while it is.
+        std::vector<Stack> stacks(ids.size());
+        size_t used = 0;
+        for (DWORD id : ids) {
+            HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE, id);
+            if (thread == nullptr) {
+                continue;
+            }
+            Stack& st = stacks[used];
+            st.id = id;
+            st.name[0] = 0;
+            st.count = 0;
+            PWSTR name = nullptr;
+            if (SUCCEEDED(GetThreadDescription(thread, &name)) && name != nullptr) {
+                WideCharToMultiByte(CP_UTF8, 0, name, -1, st.name, sizeof(st.name), nullptr, nullptr);
+                LocalFree(name);
+            }
+            CONTEXT c{};
+            c.ContextFlags = CONTEXT_FULL;
+            bool got = false;
+            if (SuspendThread(thread) != (DWORD)-1) {
+                got = GetThreadContext(thread, &c) != 0;
+                ResumeThread(thread);
+            }
+            CloseHandle(thread);
+            if (got) {
+                // A hung thread stays where it is, so its stack can be read
+                // once it runs again; one that moved on gives a stale walk.
+                st.count = walk_stack(c, st.frames);
+            }
+            used++;
+        }
+        FILE* f = fopen(hang_log_path.c_str(), "w");
+        for (FILE* out : { f, stderr }) {
+            if (out == nullptr || (out == stderr && _fileno(stderr) < 0)) {
+                continue;
+            }
+            fprintf(out, "PaxDino stopped responding. Every thread's call stack (most recent first):\n");
+            for (size_t i = 0; i < used; i++) {
+                const Stack& st = stacks[i];
+                fprintf(out, "Thread %lu%s%s%s:\n", (unsigned long)st.id, st.name[0] ? " (" : "", st.name, st.name[0] ? ")" : "");
+                if (st.id == main_thread_id) {
+                    fprintf(out, "  (the main thread: it takes the window's messages)\n");
+                }
+                for (int j = 0; j < st.count; j++) {
+                    char where[512];
+                    describe_host_address(st.frames[j], where, sizeof(where));
+                    if (const GameFunc* gf = find_game_func(st.frames[j])) {
+                        fprintf(out, "  %s (func_%08X)\n", where, gf->vram);
+                    }
+                    else {
+                        fprintf(out, "  %s\n", where);
+                    }
+                }
+            }
+            fflush(out);
+        }
+        if (f != nullptr) {
+            fclose(f);
+        }
+    }
+
+    DWORD WINAPI hang_watch(LPVOID) {
+        SetThreadDescription(GetCurrentThread(), L"Hang Watch");
+        int hung_checks = 0;
+        bool reported = false;
+        for (;;) {
+            Sleep(1000);
+            if (exited.load()) {
+                return 0;
+            }
+            HWND window = nullptr;
+            EnumWindows(find_own_window, reinterpret_cast<LPARAM>(&window));
+            if (window != nullptr && IsHungAppWindow(window)) {
+                if (++hung_checks >= 5 && !reported) {
+                    reported = true;
+                    write_hang_log();
+                }
+            }
+            else {
+                hung_checks = 0;
+                reported = false;
+            }
+        }
+    }
 #elif defined(__linux__)
     void signal_handler(int sig, siginfo_t* info, void* uctx_void) {
         // One report: another thread faulting meanwhile waits here until the
@@ -517,6 +673,21 @@ extern "C" void trw_crash_note_rdram(uint8_t* rdram) {
     rdram_base = rdram;
 }
 
+// Room for the crash filter to run on the calling thread after a stack
+// overflow (Windows; without it, an overflow closes the game with no report).
+// Once per thread: the main one, and each game thread as it starts
+// (get_game_thread_name in src/main/main.cpp runs there).
+void trw_crash_handler_thread_start() {
+#if defined(_WIN32)
+    thread_local bool done = false;
+    if (!done) {
+        done = true;
+        ULONG guarantee = 64 * 1024;
+        SetThreadStackGuarantee(&guarantee);
+    }
+#endif
+}
+
 void trw_install_crash_handler(const SectionTableEntry* sections, size_t num_sections) {
     for (size_t s = 0; s < num_sections; s++) {
         for (size_t i = 0; i < sections[s].num_funcs; i++) {
@@ -530,18 +701,23 @@ void trw_install_crash_handler(const SectionTableEntry* sections, size_t num_sec
         std::string dir = appimage;
         dir = dir.substr(0, dir.find_last_of('/') + 1);
         log_path = dir + "crash_log.txt";
+#if defined(_WIN32)
+        hang_log_path = dir + "hang_log.txt";
+#endif
         rdram_path = dir + "crash_rdram.bin";
     }
 
 #if defined(_WIN32)
     SetUnhandledExceptionFilter(unhandled_filter);
+    main_thread_id = GetCurrentThreadId();
+    if (HANDLE watch = CreateThread(nullptr, 64 * 1024, hang_watch, nullptr, 0, nullptr)) {
+        CloseHandle(watch);
+    }
     std::signal(SIGABRT, on_abort_signal);
     _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT); // no Windows Error Reporting first
     _set_invalid_parameter_handler(on_invalid_parameter);
     _set_purecall_handler(on_purecall);
-    // Room for the filter to run on this thread after a stack overflow.
-    ULONG guarantee = 64 * 1024;
-    SetThreadStackGuarantee(&guarantee);
+    trw_crash_handler_thread_start(); // this thread; the game's call it as they start
 #elif defined(__linux__)
     struct sigaction sa {};
     sa.sa_sigaction = signal_handler;

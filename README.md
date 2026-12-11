@@ -10,6 +10,8 @@ on [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) with
 Unofficial, and not affiliated with the rights holders. **No game data is
 included.** You need your own dump of the game to build or play this.
 
+By [wootbeer](https://github.com/wootbeer).
+
 ## Features
 - Runs natively on Windows. Linux and Steam Deck builds are experimental.
 - Widescreen. 
@@ -29,6 +31,8 @@ included.** You need your own dump of the game to build or play this.
 - Adjustable reverb.
 - Unlocks and cheats in the settings, no codes needed.
 - Add to Steam from the launcher, with artwork.
+- Restart button in the menu, for settings that apply at the next start.
+- Command line options (see below).
 - Custom crosshairs.
 - And much, much more.
 
@@ -50,12 +54,14 @@ instead, or add one to switch to the game's folder.
 
 ## Command Line
 - `--boot` starts the game without the launcher.
-- `--rom FILE` uses FILE as the game's ROM (kept, like Load ROM).
+- `--rom FILE` uses FILE as the game's ROM (kept, like Load ROM). Dropping
+  the ROM onto PaxDino does the same.
 - `--netplay` opens the Netplay screen; `--host` hosts; `--join CODE` joins
-  with a join code or address.
-- Any setting can be given for that run only (not saved), as
-  `--NAME VALUE` or `--NAME=VALUE`, e.g.
-  `PaxDino --boot --resolution auto --msaa 4x --unlimited-ammo 1`.
+  with a join code or address. Not together with `--boot`.
+- Any setting can be given for that run only, as `--NAME VALUE` or
+  `--NAME=VALUE` (`--NAME` alone means on), e.g.
+  `PaxDino --boot --resolution auto --msaa 4x --unlimited-ammo`. It isn't
+  saved, unless you change that setting in the menu.
 - `--help` lists them all.
 
 ## Netplay
@@ -129,7 +135,9 @@ Known:
 Else:
 - Please see the "Issues" section in GitHub. Screenshots or a short video
   help a lot.
-- If the game crashes, attach `crash_log.txt` from the game's folder.
+- If the game crashes, attach `crash_log.txt` from the game's folder. If it
+  freezes on Windows, wait 15 seconds before closing it and attach
+  `hang_log.txt`. `trw_log.txt` helps either way.
 
 ## Changes
 See [CHANGELOG.md](CHANGELOG.md).
@@ -145,6 +153,10 @@ See [CHANGELOG.md](CHANGELOG.md).
 - [dr_mp3, dr_flac and dr_wav](https://github.com/mackron/dr_libs) by David
   Reid and [stb_vorbis](https://github.com/nothings/stb) by Sean Barrett (both
   public domain), the custom music decoders
+- [SDL](https://www.libsdl.org), [RmlUi](https://github.com/mikke89/RmlUi)
+  and [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)
+- PromptFont by Yukari "Shinmera" Hafner, available at
+  https://shinmera.com/promptfont
 - [splat](https://github.com/ethteck/splat), spimdisasm,
   [rabbitizer](https://github.com/Decompollaborate/rabbitizer) and
   [n64sym](https://github.com/shygoo/n64sym), used for the function analysis

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <cinttypes>
 #include <atomic>
 #include <chrono>
@@ -34,6 +35,9 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include <TlHelp32.h>
+#include <shellapi.h>
+#pragma comment(lib, "Shell32.lib")
 #include "SDL.h"
 #include "SDL_syswm.h"
 #else
@@ -99,7 +103,7 @@ namespace trw {
 
 static const std::string program_name = "PaxDino: Rage Wars Recomp";
 static const std::u8string program_id = u8"trwrecomp";
-static const std::string version_string = "0.1.9";
+static const std::string version_string = "0.1.10";
 
 template <typename... Ts>
 [[noreturn]] static void exit_error(const char* fmt, Ts... args) {
@@ -126,13 +130,21 @@ static const char* device_lost_reason(uint32_t code) {
 }
 
 static void on_graphics_device_lost(const char* api, uint32_t code, uint32_t reason) {
+    // Vulkan has no reason to give (0): left out then.
+    char details[160];
+    if (reason != 0) {
+        std::snprintf(details, sizeof(details), "%s error 0x%08X: %s; reason 0x%08X: %s",
+            api, code, device_lost_reason(code), reason, device_lost_reason(reason));
+    }
+    else {
+        std::snprintf(details, sizeof(details), "%s error 0x%08X: %s", api, code, device_lost_reason(code));
+    }
     char buf[1024];
     std::snprintf(buf, sizeof(buf),
         "The graphics driver stopped responding, so PaxDino has to close.\n\n"
         "Try updating your graphics driver. On a laptop with two GPUs, set PaxDino to run on the faster one "
         "(Windows: Settings > System > Display > Graphics). You can also try the other Graphics API in Settings > Graphics.\n\n"
-        "(%s error 0x%08X: %s; reason 0x%08X: %s)",
-        api, code, device_lost_reason(code), reason, device_lost_reason(reason));
+        "(%s)", details);
     exit_error("%s", buf);
 }
 
@@ -165,6 +177,34 @@ static RspUcodeFunc* get_rsp_microcode(const OSTask* task) {
 // window;` and reads it directly -- not `static`, needs external linkage.
 SDL_Window* window = nullptr;
 
+// DS4Windows reads a PlayStation controller itself and shows it to games as
+// an Xbox 360 controller. With it running, SDL's own PlayStation driver
+// opening the same controller crashed the game on launch (issue 7), unless
+// HidHide hid the real one. So while DS4Windows runs, SDL sees PlayStation
+// controllers through Windows' generic path instead (no crash; the
+// DS4Windows Xbox controller is the one to play with anyway). Setting
+// SDL_JOYSTICK_HIDAPI_PS4 / _PS5 in the environment still wins.
+static void avoid_ds4windows_conflict() {
+#ifdef _WIN32
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    bool running = false;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more && !running; more = Process32NextW(snapshot, &entry)) {
+        running = _wcsicmp(entry.szExeFile, L"DS4Windows.exe") == 0;
+    }
+    CloseHandle(snapshot);
+    if (running) {
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS4, "0");
+        SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_PS5, "0");
+        fprintf(stderr, "[TRW] DS4Windows is running: SDL's PlayStation driver is off\n");
+    }
+#endif
+}
+
 static ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
 
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
@@ -174,6 +214,7 @@ static ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
     // bigger than the screen and cropped (seen on a 4K TV).
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    avoid_ds4windows_conflict();
 
     // The community controller list (assets/gamecontrollerdb.txt, from
     // SDL_GameControllerDB), for pads SDL doesn't know itself (the 8BitDo
@@ -322,7 +363,36 @@ private:
     std::unique_ptr<ultramodern::renderer::RendererContext> inner;
 };
 
+// Set by launcher_update (render thread); done in update_gfx (main thread,
+// the window's own).
+static std::atomic_bool bring_to_front_requested = false;
+
+static void bring_window_to_front() {
+#ifdef _WIN32
+    if (window == nullptr) {
+        return;
+    }
+    SDL_SysWMinfo wm_info;
+    SDL_VERSION(&wm_info.version);
+    if (SDL_GetWindowWMInfo(window, &wm_info)) {
+        HWND hwnd = wm_info.info.win.window;
+        HWND front = GetForegroundWindow();
+        DWORD front_thread = front != nullptr ? GetWindowThreadProcessId(front, nullptr) : 0;
+        DWORD own_thread = GetCurrentThreadId();
+        bool attached = front_thread != 0 && front_thread != own_thread && AttachThreadInput(front_thread, own_thread, TRUE);
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        if (attached) {
+            AttachThreadInput(front_thread, own_thread, FALSE);
+        }
+    }
+#endif
+}
+
 static void update_gfx(void*) {
+    if (bring_to_front_requested.exchange(false)) {
+        bring_window_to_front();
+    }
     // poll_inputs() only reads already-buffered SDL state (SDL_GetKeyboardState,
     // etc.) -- it never calls SDL_PollEvent, so it never pumps the window's
     // message queue. That's handle_events()'s job (see recompinput's
@@ -625,7 +695,12 @@ static ultramodern::input::connected_device_info_t get_connected_device_info(int
 
 // --- Misc callbacks -----------------------------------------------------
 
+void trw_crash_handler_thread_start(); // src/main/crash_handler.cpp
+
+// Called on each game thread as it starts (ultramodern's _thread_func), so
+// also where the thread gets its room for a crash report.
 static std::string get_game_thread_name(const OSThread* t) {
+    trw_crash_handler_thread_start();
     return "Game " + std::to_string(t->id);
 }
 
@@ -685,7 +760,7 @@ std::vector<recomp::GameEntry> supported_games = {
 
 // --- Launcher menu --------------------------------------------------------
 // recompui's default options, with Netplay after Start Game and Add to Steam
-// before Exit; Controls and Mods are left to their tabs in Settings, so the
+// and About before Exit; Controls and Mods are left to their tabs in Settings, so the
 // menu isn't crowded.
 namespace {
     // Add to Steam closes Steam first when it's running, which takes a few
@@ -708,6 +783,25 @@ namespace {
             "Open Steam", "Not now",
             [] { trw::steam::open_steam(); }, nullptr,
             recompui::ButtonStyle::Success, recompui::ButtonStyle::Tertiary, false);
+    }
+
+    // About: who made PaxDino, with a link to their GitHub, and the credits
+    // (the README's, shorter; PromptFont asks for its line as written). Plain
+    // text: the prompt shows markup as written.
+    void on_about() {
+        recompui::open_choice_prompt(
+            "About PaxDino",
+            "PaxDino " + version_string + " by wootbeer. A PC port of Turok: Rage Wars. "
+            "Built with N64Recomp and N64ModernRuntime by Mr-Wiseguy and contributors, "
+            "RT64 by Dario and contributors, and RecompFrontend by the N64Recomp contributors. "
+            "Also uses SDL, RmlUi, SDL_GameControllerDB, dr_libs by David Reid, stb_vorbis by Sean Barrett, "
+            "Timothy Lottes' CRT shader and LCD3x by Gigaherz. "
+            "PromptFont by Yukari \"Shinmera\" Hafner, available at https://shinmera.com/promptfont. "
+            "Turok: Rage Wars belongs to its rights holders. PaxDino isn't connected with them, "
+            "and needs your own copy of the game.",
+            "wootbeer on GitHub", "Close",
+            [] { SDL_OpenURL("https://github.com/wootbeer"); }, nullptr,
+            recompui::ButtonStyle::Primary, recompui::ButtonStyle::Tertiary, false);
     }
 
     void add_to_steam(trw::steam::Location location, bool close_first) {
@@ -786,6 +880,7 @@ namespace {
         slim(options->add_settings_option());
         trw::presets::add_launcher_option(options);
         slim(options->add_option("Add to Steam", on_add_to_steam));
+        slim(options->add_option("About", on_about));
         slim(options->add_exit_option());
     }
 
@@ -793,77 +888,18 @@ namespace {
     // Netplay screen, once the launcher is up.
     bool open_netplay_at_start = false;
 
-    // Leave Game: PaxDino again, on the Netplay screen, once this one has
-    // closed its session. The PAXDINO_NETPLAY test variables stay behind.
-    void start_again_on_netplay_screen() {
-#ifdef _WIN32
-        SetEnvironmentVariableW(L"PAXDINO_NETPLAY", nullptr);
-        SetEnvironmentVariableW(L"PAXDINO_AUTOSTART", nullptr);
-        wchar_t path[MAX_PATH * 4];
-        DWORD length = GetModuleFileNameW(nullptr, path, (DWORD)std::size(path));
-        if (length == 0 || length >= std::size(path)) {
-            return;
-        }
-        std::wstring command = L"\"" + std::wstring(path, length) + L"\" --netplay";
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
-        PROCESS_INFORMATION process{};
-        if (CreateProcessW(path, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
-            // This one has the focus: the new one may take it.
-            AllowSetForegroundWindow(process.dwProcessId);
-            CloseHandle(process.hThread);
-            CloseHandle(process.hProcess);
-        }
-#else
-        unsetenv("PAXDINO_NETPLAY");
-        unsetenv("PAXDINO_AUTOSTART");
-        // The AppImage itself when run from one: this binary is in its mount,
-        // which goes once this process has.
-        std::string self;
-        if (const char* appimage = std::getenv("APPIMAGE"); appimage != nullptr && appimage[0] != '\0') {
-            self = appimage;
-        }
-        else {
-            std::error_code ec;
-            self = std::filesystem::read_symlink("/proc/self/exe", ec).string();
-            if (ec) {
-                return;
-            }
-        }
-        if (self.empty()) {
-            return;
-        }
-        char flag[] = "--netplay";
-        char* args[] = { self.data(), flag, nullptr };
-        pid_t child = 0;
-        posix_spawn(&child, self.c_str(), nullptr, nullptr, args, environ);
-#endif
-    }
-
     void launcher_update(recompui::LauncherMenu*) {
         trw::launcher_art::update();
         trw::online_menu::update();
-#ifdef _WIN32
         // In front once the launcher shows (the start can take a while, and
-        // Windows hands the focus to what was clicked meanwhile).
+        // Windows hands the focus to what was clicked meanwhile). Asked of
+        // the main thread: this runs on the render thread, and the window
+        // calls wait for the main thread, which can be waiting on this one
+        // (PaxDino froze at the launcher now and then: STATUS round 202).
         static int frames_to_front = 10;
-        if (frames_to_front > 0 && --frames_to_front == 0 && window != nullptr) {
-            SDL_SysWMinfo wm_info;
-            SDL_VERSION(&wm_info.version);
-            if (SDL_GetWindowWMInfo(window, &wm_info)) {
-                HWND hwnd = wm_info.info.win.window;
-                HWND front = GetForegroundWindow();
-                DWORD front_thread = front != nullptr ? GetWindowThreadProcessId(front, nullptr) : 0;
-                DWORD own_thread = GetCurrentThreadId();
-                bool attached = front_thread != 0 && front_thread != own_thread && AttachThreadInput(front_thread, own_thread, TRUE);
-                BringWindowToTop(hwnd);
-                SetForegroundWindow(hwnd);
-                if (attached) {
-                    AttachThreadInput(front_thread, own_thread, FALSE);
-                }
-            }
+        if (frames_to_front > 0 && --frames_to_front == 0) {
+            bring_to_front_requested = true;
         }
-#endif
         static int frames_to_netplay = 30;
         if (open_netplay_at_start && --frames_to_netplay <= 0) {
             open_netplay_at_start = false;
@@ -917,23 +953,87 @@ namespace {
     }
 }
 
+// The folder the game was started from, for a relative --rom path: on
+// Windows, main moves to the game's own folder first.
+static std::filesystem::path started_in;
+
 int main(int argc, char** argv) {
+    {
+        std::error_code ec;
+        started_in = std::filesystem::current_path(ec);
+#if defined(__linux__)
+        // The AppImage's AppRun moves to its own folder first; OWD is the
+        // folder it was started from.
+        if (const char* owd = std::getenv("OWD"); std::getenv("APPIMAGE") != nullptr && owd != nullptr && owd[0] != '\0') {
+            started_in = owd;
+        }
+#endif
+    }
 #ifdef _WIN32
+    // The game's own folder: it loads assets\ from the working folder and
+    // writes its logs there, and a ROM dragged onto PaxDino.exe (or a
+    // shortcut's "Start in") can start it elsewhere (System32, the ROM's
+    // folder), where it couldn't find them and closed.
+    {
+        wchar_t exe[MAX_PATH * 4];
+        DWORD length = GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
+        if (length > 0 && length < std::size(exe)) {
+            std::error_code ec;
+            std::filesystem::current_path(std::filesystem::path(std::wstring(exe, length)).parent_path(), ec);
+        }
+    }
     // Release builds have no console, so the runtime's error messages (e.g.
     // "Failed to find function", unhandled exception text) would be lost.
     // Keep them in trw_log.txt next to crash_log.txt.
     if (GetConsoleWindow() == nullptr) {
-        if (freopen("trw_log.txt", "w", stderr) != nullptr) {
-            setvbuf(stderr, nullptr, _IONBF, 0);
+        // Emptied once, then both opened to append: each has its own place
+        // in the file, and with "w" for one, its lines landed over the
+        // other's (garbled logs, issue 7).
+        // If the log can't be opened (another PaxDino still has it, a folder
+        // that can't be written), the streams go to NUL instead: freopen
+        // closes them first, and writing to a closed one is an invalid
+        // parameter, which closed the game with no report at all.
+        if (FILE* log = std::fopen("trw_log.txt", "w")) {
+            std::fclose(log);
         }
-        if (freopen("trw_log.txt", "a", stdout) != nullptr) {
-            // Unbuffered too: lines the libraries print (a controller added,
-            // say) aren't lost if the game dies right after.
-            setvbuf(stdout, nullptr, _IONBF, 0);
+        if (freopen("trw_log.txt", "a", stderr) == nullptr) {
+            freopen("NUL", "w", stderr);
         }
+        setvbuf(stderr, nullptr, _IONBF, 0);
+        if (freopen("trw_log.txt", "a", stdout) == nullptr) {
+            freopen("NUL", "w", stdout);
+        }
+        // Unbuffered too: lines the libraries print (a controller added,
+        // say) aren't lost if the game dies right after.
+        setvbuf(stdout, nullptr, _IONBF, 0);
     }
 #endif
     std::set_terminate(report_unhandled_exception_and_abort);
+#ifdef _WIN32
+    // The arguments as UTF-8: Windows hands main() them in the ANSI code
+    // page, where a --rom path with other letters (C:\Users\José) doesn't
+    // survive. The rest of the program takes paths as UTF-8.
+    static std::vector<std::string> utf8_arguments;
+    static std::vector<char*> utf8_argv;
+    int wide_argc = 0;
+    if (LPWSTR* wide_argv = CommandLineToArgvW(GetCommandLineW(), &wide_argc)) {
+        for (int i = 0; i < wide_argc; i++) {
+            int size = WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1, nullptr, 0, nullptr, nullptr);
+            std::string argument(size > 1 ? size - 1 : 0, '\0');
+            if (size > 1) {
+                WideCharToMultiByte(CP_UTF8, 0, wide_argv[i], -1, argument.data(), size, nullptr, nullptr);
+            }
+            utf8_arguments.push_back(std::move(argument));
+        }
+        LocalFree(wide_argv);
+        for (std::string& argument : utf8_arguments) {
+            utf8_argv.push_back(argument.data());
+        }
+        utf8_argv.push_back(nullptr);
+        argc = wide_argc;
+        argv = utf8_argv.data();
+    }
+#endif
     {
         std::string error;
         if (!trw::cli::parse(argc, argv, error)) {
@@ -941,6 +1041,17 @@ int main(int argc, char** argv) {
             return 2;
         }
         open_netplay_at_start = trw::cli::options().netplay || trw::cli::options().host || !trw::cli::options().join.empty();
+    }
+
+    // The menus are built from assets\; without it the game aborted as the
+    // window opened (PaxDino.exe run from inside the zip, or copied out on
+    // its own).
+    {
+        std::error_code ec;
+        if (!std::filesystem::is_directory("assets", ec)) {
+            trw::cli::tell(program_name, "PaxDino can't find its assets folder. Unzip the whole download into one folder and run PaxDino from there.");
+            return 1;
+        }
     }
 
     recomp::Version project_version{};
@@ -988,7 +1099,11 @@ int main(int argc, char** argv) {
     // --rom FILE: as Load ROM (checked, then kept in the data folder).
     if (!trw::cli::options().rom.empty()) {
         const char* problem = nullptr;
-        switch (recomp::select_rom(std::filesystem::u8path(trw::cli::options().rom), supported_games[0].game_id)) {
+        std::filesystem::path rom_path = std::filesystem::u8path(trw::cli::options().rom);
+        if (rom_path.is_relative() && !started_in.empty()) {
+            rom_path = started_in / rom_path;
+        }
+        switch (recomp::select_rom(rom_path, supported_games[0].game_id)) {
             case recomp::RomValidationError::Good: break;
             case recomp::RomValidationError::FailedToOpen: problem = "it can't be opened"; break;
             case recomp::RomValidationError::NotARom: problem = "it isn't an N64 ROM"; break;
@@ -1095,7 +1210,7 @@ int main(int argc, char** argv) {
         .get_game_thread_name = get_game_thread_name,
     };
 
-    trw::restart::install(argc, argv);
+    trw::restart::install();
     recompui::register_launcher_init_callback(launcher_init);
     recompui::register_launcher_update_callback(launcher_update);
 
@@ -1131,7 +1246,7 @@ int main(int argc, char** argv) {
     NFD_Quit();
     trw::netplay::shutdown();
     if (trw::online_menu::leaving_to_netplay_screen()) {
-        start_again_on_netplay_screen();
+        trw::restart::start_again("--netplay"); // Leave Game: back on the Netplay screen
     }
     trw::restart::relaunch_if_requested();
 

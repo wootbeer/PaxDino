@@ -1,14 +1,18 @@
 // Restart: a button in the menu's header between Quit and Close, and a
 // choice in the quit prompt (lib-patches/RecompFrontend/0020). It quits as
 // Quit does, and just before the process ends (main's end, or the crash
-// handler's quiet exit once quitting has started) starts the game again with
-// the same command line and working folder. Handy after changing settings
-// that take effect at the next start (Graphics API, Local Multiplayer).
+// handler's quiet exit once quitting has started) starts the game again.
+// Handy after changing settings that take effect at the next start
+// (Graphics API, Local Multiplayer).
+//
+// The new process gets no command line of its own: run with this one's,
+// --graphics-api or any other setting given there would undo the change
+// just made in the menu, and --host, --join, --rom or --boot would do
+// their thing again. Leave Game uses start_again too, with --netplay.
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
-#include <vector>
 
 #if defined(_WIN32)
 #include <Windows.h>
@@ -26,18 +30,9 @@ extern char** environ;
 namespace {
     std::atomic_bool requested = false;
     std::atomic_bool relaunched = false;
-#if !defined(_WIN32)
-    std::vector<std::string> arguments;
-#endif
 }
 
-void trw::restart::install(int argc, char** argv) {
-#if !defined(_WIN32)
-    arguments.assign(argv, argv + argc);
-#else
-    (void)argc;
-    (void)argv;
-#endif
+void trw::restart::install() {
     recompui::set_restart_callback([]() {
         requested = true;
         ultramodern::quit();
@@ -49,15 +44,28 @@ void trw::restart::relaunch_if_requested() {
         return;
     }
     std::fprintf(stderr, "[TRW] restarting\n");
+    start_again(nullptr);
+}
+
+void trw::restart::start_again(const char* argument) {
 #if defined(_WIN32)
+    // The test variables (PAXDINO_NETPLAY, PAXDINO_AUTOSTART) are for this
+    // run only.
+    SetEnvironmentVariableW(L"PAXDINO_NETPLAY", nullptr);
+    SetEnvironmentVariableW(L"PAXDINO_AUTOSTART", nullptr);
     wchar_t exe[MAX_PATH * 4];
     DWORD length = GetModuleFileNameW(nullptr, exe, (DWORD)std::size(exe));
     if (length == 0 || length >= std::size(exe)) {
-        std::fprintf(stderr, "Restart: couldn't find the game's exe\n");
+        std::fprintf(stderr, "Couldn't start the game again: no exe path\n");
         return;
     }
-    // CreateProcessW may write to the command line, so a copy.
-    std::wstring command_line = GetCommandLineW();
+    std::wstring command_line = L"\"" + std::wstring(exe, length) + L"\"";
+    if (argument != nullptr) {
+        command_line += L" ";
+        for (const char* c = argument; *c != '\0'; c++) {
+            command_line += (wchar_t)(unsigned char)*c; // ASCII flags only
+        }
+    }
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -67,31 +75,35 @@ void trw::restart::relaunch_if_requested() {
         CloseHandle(process.hProcess);
     }
     else {
-        std::fprintf(stderr, "Restart: couldn't start the game again (error %lu)\n", GetLastError());
+        std::fprintf(stderr, "Couldn't start the game again (error %lu)\n", GetLastError());
     }
 #else
+    unsetenv("PAXDINO_NETPLAY");
+    unsetenv("PAXDINO_AUTOSTART");
     // In an AppImage, the AppImage itself: this binary is in its mount,
     // which goes once this process has.
-    // The file itself, not /proc/self/exe: started from that, the new
-    // process would be named "exe" in the task list.
-    std::string exe = "/proc/self/exe";
-    char path[4096];
-    if (ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1); length > 0) {
-        path[length] = '\0';
-        exe = path;
-    }
+    std::string exe;
     if (const char* appimage = std::getenv("APPIMAGE"); appimage != nullptr && appimage[0] != '\0') {
         exe = appimage;
     }
-    std::vector<char*> argv;
-    for (std::string& argument : arguments) {
-        argv.push_back(argument.data());
+    else {
+        // The file itself, not /proc/self/exe: started from that, the new
+        // process would be named "exe" in the task list.
+        char path[4096];
+        ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
+        if (length <= 0) {
+            std::fprintf(stderr, "Couldn't start the game again: no exe path\n");
+            return;
+        }
+        path[length] = '\0';
+        exe = path;
     }
-    argv.push_back(nullptr);
+    std::string flag = argument != nullptr ? argument : "";
+    char* args[] = { exe.data(), argument != nullptr ? flag.data() : nullptr, nullptr };
     pid_t pid;
-    int error = posix_spawn(&pid, exe.c_str(), nullptr, nullptr, argv.data(), environ);
+    int error = posix_spawn(&pid, exe.c_str(), nullptr, nullptr, args, environ);
     if (error != 0) {
-        std::fprintf(stderr, "Restart: couldn't start the game again (error %d)\n", error);
+        std::fprintf(stderr, "Couldn't start the game again (error %d)\n", error);
     }
 #endif
 }

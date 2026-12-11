@@ -84,7 +84,7 @@ N64Recomp from the same tree.
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 cmake --build build --target N64RecompCLI
-./build/N64ModernRuntime/librecomp/N64Recomp/N64Recomp turokrw.us.toml
+./build/N64Recomp turokrw.us.toml
 cmake -S . -B build   # picks up the new RecompiledFuncs/*.c
 ```
 
@@ -96,7 +96,7 @@ clang-cl):
 $env:TRW_CLANGCL = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\Llvm\x64\bin\clang-cl.exe"
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$env:TRW_CLANGCL" -DCMAKE_CXX_COMPILER="$env:TRW_CLANGCL"
 cmake --build build --target N64RecompCLI
-.\build\N64ModernRuntime\librecomp\N64Recomp\N64Recomp.exe turokrw.us.toml
+.\build\N64Recomp.exe turokrw.us.toml
 cmake -S . -B build
 ```
 
@@ -119,9 +119,9 @@ it next to the exe, so run it from the build folder or the repo root.
 
 ## Release packages
 
-- **Windows:** `.\tools\package-windows.ps1 -Version 0.1.9-beta` gives
+- **Windows:** `.\tools\package-windows.ps1 -Version 0.1.10-beta` gives
   `dist\PaxDino-<version>-windows.zip`.
-- **Linux / Steam Deck:** `tools/package-linux.sh 0.1.9-beta` gives
+- **Linux / Steam Deck:** `tools/package-linux.sh 0.1.10-beta` gives
   `dist/PaxDino-<version>-linux.tar.gz` with an AppImage. It runs on systems
   with a glibc at least as new as the one it's built on, so build it on an
   older distro (or SteamOS's) for the widest reach.
