@@ -1,6 +1,41 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.11 Beta] - 2026-12-20
+
+### Added
+- Android build (experimental, 64-bit, Android 9 and up). Load ROM picks
+  your dump, touch controls when no controller is connected (set them up on
+  the Touch tab), a loading screen on the first start while the graphics get
+  ready, and Share log on the app icon. Lighter graphics defaults and softer
+  bloom than on PC. No custom music on Android yet
+- Netplay on Android, with PCs and other phones. Touch works in netplay,
+  and a CHAT button in the top right corner opens the chat with the
+  phone's keyboard (on a controller the left stick click opens it,
+  changeable on the Controls tab). Chat Button on the Touch tab hides it.
+  The chat sits low on the screen as on PC and moves up above the keyboard
+  while you type
+- Custom GPU drivers on Android for Snapdragon, like Turnip: Graphics tab,
+  GPU Driver, Install Driver (Remove Driver takes one away again). If a
+  driver won't start, the next start goes back to the phone's own
+- Invert Look Up/Down on the Controls tab, per player: turn it off and
+  pushing the stick up looks up. On by default, as in the original game
+- Netplay chat in the menu's Netplay tab (F2): the whole chat so far, and a
+  line to type and send from
+
+### Changed
+- Netplay chat can be opened from the start, at the intro and title
+  screens too, not just once the main menu is up. Enter still skips and
+  selects there
+
+### Fixed
+- The settings' tabs ran into each other on 4:3 and 16:10 screens: the
+  menus now shrink to fit the width too
+- Holding T to open the chat typed an extra t
+- Closing PaxDino after hosting a game left its port forward on the router
+  (UPnP), so another PC or phone on the same network couldn't get one for
+  hours. It's taken off as PaxDino closes now
+
+Everyone in a netplay match needs 0.1.11.
 
 ## [0.1.10 Beta] - 2026-12-11
 

@@ -523,7 +523,7 @@ void trw::crosshair::choose_image() {
         out.write(bytes.data(), std::streamsize(bytes.size()));
         out.close();
         custom_serial.fetch_add(1);
-        open_info_prompt("Crosshair", "Picture saved. Set <b>Crosshair</b> to <b>Image</b> to use it.", "OK", [] {});
+        open_info_prompt("Crosshair", "Picture saved. Set Crosshair to Image to use it.", "OK", [] {});
     });
 }
 

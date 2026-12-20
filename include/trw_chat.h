@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 union SDL_Event;
 
@@ -34,11 +35,37 @@ namespace trw::chat {
     // Once: saved profiles still on the first defaults get the new ones.
     // After the controls config is loaded.
     void update_profiles(const std::filesystem::path& config_dir);
+#if defined(__ANDROID__)
+    // Once on Android: controller profiles with no Chat binding get the
+    // default (the left stick's click).
+    void update_android_profiles(const std::filesystem::path& config_dir);
+#endif
 
     // A player's message, from netplay (any thread). `port` 0 is player 1.
     void add_line(int port, std::string_view text);
     // Each controller sweep (src/main/netplay.cpp): the box as it is now.
     void tick();
+
+#if defined(__ANDROID__)
+    // The Chat button on the touch screen (ChatButtonView.java): 0 no chat
+    // here now, 1 it can open, 2 it's open. Any thread.
+    int touch_state();
+    // The Chat button: opens the line, with the on-screen keyboard.
+    void open_by_touch();
+#endif
+
+    // The menu's Netplay tab (src/main/online_menu.cpp) shows the chat while
+    // it's up: every line kept (the box over the game shows none then), and
+    // a line to send from. `version` changes as lines are added.
+    std::vector<std::string> history(uint64_t& version);
+    uint64_t history_version();
+    // Sends a message as Enter in the chat line does: false if it can't go
+    // yet (too many lately), so what was typed should stay.
+    bool send_message(std::string_view text);
+    // The panel's line has the focus: Enter sends from it (take_panel_send,
+    // at the panel's update) instead of going to the menu.
+    void set_panel_focused(bool focused);
+    bool take_panel_send();
 
     // Printable ASCII only, no line breaks, at most kMaxLength, trimmed.
     std::string sanitize(std::string_view text);

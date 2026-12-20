@@ -37,6 +37,20 @@ namespace trw::config {
     // off, the game's own look spring setting; on, no look spring, and mouse
     // look's pitch kept (src/game/extras.cpp, src/main/fps_controls.cpp).
     bool get_look_spring_override(int port);
+    // Invert Look Up/Down (Controls tab, per player): the stick's up looks
+    // down, as the game has it (on by default). In netplay, player 1's.
+    bool get_invert_look(int port);
+#if defined(__ANDROID__)
+    // The Touch tab (Android): the on-screen controls.
+    struct TouchSettings {
+        int show = 0;            // 0 Auto (hidden while a controller is connected), 1 On, 2 Off
+        float size = 1.0f;       // button size, 1 = normal
+        float opacity = 0.5f;    // 0-1
+        float look_speed = 50.0f; // 0-100
+        bool chat_button = true; // netplay's CHAT button (ChatButtonView)
+    };
+    TouchSettings get_touch_settings();
+#endif
     // Stick Sensitivity (Controls tab): how fast a controller's stick turns
     // and looks, 1.0 the game's own turning (src/main/fps_controls.cpp,
     // stick_look). This PC's own: it applies before the input is sent.

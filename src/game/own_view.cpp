@@ -63,7 +63,11 @@ namespace {
             return;
         }
         std::fprintf(stderr, "[NET] own view: ");
-        std::fprintf(stderr, fmt, args...);
+        if constexpr (sizeof...(Args) == 0) {
+            std::fputs(fmt, stderr);
+        } else {
+            std::fprintf(stderr, fmt, args...);
+        }
         std::fprintf(stderr, "\n");
         std::fflush(stderr);
     }

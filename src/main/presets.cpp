@@ -9,6 +9,7 @@
 #include "trw_presets.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <string>
 
@@ -60,10 +61,19 @@ namespace {
 
         recomp::config::Config& graphics = recompui::config::get_graphics_config();
         graphics.update_option_value(gfx::res_option, e(modern ? Resolution::Original2x : Resolution::Original));
+#if defined(__ANDROID__)
+        // Phones and handhelds: Modern without the PC's extra cost (4x downsampling on 2x is the
+        // picture drawn at 8x, MSAA, and every frame of a 120 Hz screen): 2x at the game's rate.
+        graphics.update_option_value(gfx::ds_option, e(kDownsampleOff));
+        graphics.update_option_value(gfx::ar_option, e(modern ? AspectRatio::Expand : AspectRatio::Original));
+        graphics.update_option_value(gfx::rr_option, e(RefreshRate::Original));
+        graphics.update_option_value(gfx::msaa_option, e(Antialiasing::None));
+#else
         graphics.update_option_value(gfx::ds_option, e(modern ? kDownsample4x : kDownsampleOff));
         graphics.update_option_value(gfx::ar_option, e(modern ? AspectRatio::Expand : AspectRatio::Original));
         graphics.update_option_value(gfx::rr_option, e(modern ? RefreshRate::Display : RefreshRate::Original));
         graphics.update_option_value(gfx::msaa_option, e(modern ? modern_msaa(graphics) : static_cast<uint32_t>(Antialiasing::None)));
+#endif
         graphics.update_option_value("bloom", e(modern ? trw::config::Bloom::Low : trw::config::Bloom::Off));
         graphics.update_option_value(gfx::hr_option, e(modern ? HUDRatioMode::Full : HUDRatioMode::Original));
         graphics.update_option_value("screen_filter", e(modern ? trw::config::ScreenFilter::Scanlines : trw::config::ScreenFilter::None));
@@ -74,9 +84,15 @@ namespace {
 
         recomp::config::Config& general = recompui::config::get_general_config();
         general.update_option_value("menu_cursor", modern);
-        general.update_option_value("look_spring_override", modern);
+#if defined(__ANDROID__)
+        // Android is played mostly with a controller or touch: off with either preset.
+        const bool look_spring = false;
+#else
+        const bool look_spring = modern;
+#endif
+        general.update_option_value("look_spring_override", look_spring);
         for (int player = 2; player <= 4; player++) {
-            general.update_option_value("look_spring_override_p" + std::to_string(player), modern);
+            general.update_option_value("look_spring_override_p" + std::to_string(player), look_spring);
         }
         general.update_option_value("preset", e(preset));
         general.save_config();
@@ -94,15 +110,53 @@ namespace {
     }
 }
 
+#if defined(__ANDROID__)
+namespace {
+    // Android test builds before this one applied the PC's Modern graphics on the first launch
+    // (too heavy for phones): applied again once, the Android way.
+    const char* kAndroidPresetMarker = "android_preset_v1";
+    // Test builds before this one turned Look Spring Override on: turned off once.
+    const char* kAndroidLookSpringMarker = "android_look_spring_v1";
+
+    void write_marker(const char* name, const char* text) {
+        FILE* f = std::fopen((recomp::get_config_path() / name).string().c_str(), "w");
+        if (f != nullptr) {
+            std::fputs(text, f);
+            std::fclose(f);
+        }
+    }
+}
+#endif
+
 void trw::presets::note_first_launch() {
     std::error_code ec;
     first_launch = !std::filesystem::exists(recomp::get_config_path() / (recompui::config::graphics::id + ".json"), ec);
+#if defined(__ANDROID__)
+    if (!std::filesystem::exists(recomp::get_config_path() / kAndroidPresetMarker, ec)) {
+        first_launch = true;
+    }
+#endif
 }
 
 void trw::presets::apply_first_launch() {
     if (first_launch) {
         apply(Preset::Modern);
+#if defined(__ANDROID__)
+        write_marker(kAndroidPresetMarker, "The Modern preset was applied with the Android graphics settings.\n");
+#endif
     }
+#if defined(__ANDROID__)
+    std::error_code ec;
+    if (!std::filesystem::exists(recomp::get_config_path() / kAndroidLookSpringMarker, ec)) {
+        recomp::config::Config& general = recompui::config::get_general_config();
+        general.update_option_value("look_spring_override", false);
+        for (int player = 2; player <= 4; player++) {
+            general.update_option_value("look_spring_override_p" + std::to_string(player), false);
+        }
+        general.save_config();
+        write_marker(kAndroidLookSpringMarker, "Look Spring Override was turned off for Android.\n");
+    }
+#endif
 }
 
 void trw::presets::add_launcher_option(recompui::GameOptionsMenu* options) {

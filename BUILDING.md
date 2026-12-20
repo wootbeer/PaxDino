@@ -119,9 +119,9 @@ it next to the exe, so run it from the build folder or the repo root.
 
 ## Release packages
 
-- **Windows:** `.\tools\package-windows.ps1 -Version 0.1.10-beta` gives
+- **Windows:** `.\tools\package-windows.ps1 -Version 0.1.11-beta` gives
   `dist\PaxDino-<version>-windows.zip`.
-- **Linux / Steam Deck:** `tools/package-linux.sh 0.1.10-beta` gives
+- **Linux / Steam Deck:** `tools/package-linux.sh 0.1.11-beta` gives
   `dist/PaxDino-<version>-linux.tar.gz` with an AppImage. It runs on systems
   with a glibc at least as new as the one it's built on, so build it on an
   older distro (or SteamOS's) for the widest reach.
@@ -132,6 +132,13 @@ Before a release, set `version_string` in `src/main/main.cpp` to the release's
 number (the launcher shows it, netplay names it to a player on another
 version, and the update check compares it with the latest GitHub release's
 tag, so tag releases `v<number>`).
+
+## Android
+
+See [android/README.md](android/README.md): it builds from this same checkout
+after a desktop build (which makes `RecompiledFuncs/` from the ROM). With each
+release, set `versionName` in `android/app/build.gradle.kts` to the same number
+and raise `versionCode`.
 
 ## Regenerating the symbol file
 

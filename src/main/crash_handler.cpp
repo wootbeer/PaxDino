@@ -33,7 +33,34 @@
 #elif defined(__linux__)
 #include <csignal>
 #include <dlfcn.h>
+#if defined(__ANDROID__)
+// bionic has backtrace() only from API 33; the unwind tables cover the signal
+// frame too (from warecomp).
+#include <unwind.h>
+namespace {
+    struct UnwindState {
+        void** frames;
+        int count;
+        int max;
+    };
+    _Unwind_Reason_Code add_unwind_frame(_Unwind_Context* context, void* state_void) {
+        UnwindState* state = static_cast<UnwindState*>(state_void);
+        uintptr_t pc = (uintptr_t)_Unwind_GetIP(context);
+        if (pc == 0 || state->count >= state->max) {
+            return _URC_END_OF_STACK;
+        }
+        state->frames[state->count++] = (void*)pc;
+        return _URC_NO_REASON;
+    }
+    int backtrace(void** frames, int max) {
+        UnwindState state{ frames, 0, max };
+        _Unwind_Backtrace(add_unwind_frame, &state);
+        return state.count;
+    }
+}
+#else
 #include <execinfo.h>
+#endif
 #include <pthread.h>
 #include <ucontext.h>
 #include <sys/uio.h>

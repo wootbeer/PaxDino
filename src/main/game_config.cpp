@@ -22,6 +22,7 @@ namespace {
     const std::string stick_sensitivity_id = "stick_sensitivity";
     const std::string menu_cursor_id = "menu_cursor";
     const std::string look_spring_override_id = "look_spring_override";
+    const std::string invert_look_id = "invert_look";
     const std::string player_assignment_id = "player_assignment";
 
     const std::vector<recomp::config::ConfigOptionEnumOption> accessory_options = {
@@ -120,11 +121,32 @@ void trw::config::add_general_options(recomp::config::Config& general) {
         "<br/><br/>"
         "It can make gamepad aiming feel off. With a gamepad, you can turn it off and use the game's own Look Spring "
         "option (in its Options) instead.";
-    general.add_bool_option(look_spring_override_id, "Look Spring Override", look_spring_text, true);
+#if defined(__ANDROID__)
+    // Off on Android, played mostly with a controller or touch (presets.cpp too).
+    const bool look_spring_default = false;
+#else
+    const bool look_spring_default = true;
+#endif
+    general.add_bool_option(look_spring_override_id, "Look Spring Override", look_spring_text, look_spring_default);
     for (int port = 1; port < 4; port++) {
         general.add_bool_option(look_spring_override_id + "_p" + std::to_string(port + 1),
-            "Look Spring Override", look_spring_text, true);
+            "Look Spring Override", look_spring_text, look_spring_default);
         general.add_option_hidden_dependency(look_spring_override_id + "_p" + std::to_string(port + 1), local_multiplayer_id, false);
+    }
+
+    // Per player too. On: the stick's (and the arrow keys') up looks down,
+    // as the N64 game has it. Applied to the read before it's sent
+    // (fps_controls.cpp stick_look), so in netplay it's each player's own.
+    const std::string invert_look_text =
+        "Pushing the stick up (or the Up key) looks down, as in the original game. "
+        "Turn it off to look up instead."
+        "<br/><br/>"
+        "The mouse has its own, Invert Mouse Y.";
+    general.add_bool_option(invert_look_id, "Invert Look Up/Down", invert_look_text, true);
+    for (int port = 1; port < 4; port++) {
+        general.add_bool_option(invert_look_id + "_p" + std::to_string(port + 1),
+            "Invert Look Up/Down", invert_look_text, true);
+        general.add_option_hidden_dependency(invert_look_id + "_p" + std::to_string(port + 1), local_multiplayer_id, false);
     }
 
     // The players last assigned with Local Multiplayer on, restored at the
@@ -144,7 +166,11 @@ void trw::config::add_general_options(recomp::config::Config& general) {
     general.update_option_description(recompui::config::general::options::mouse_sensitivity,
         "How fast the mouse turns and aims. <b>Zero turns mouse aiming off</b> and frees the cursor."
         "<br/><br/>"
+#if defined(__ANDROID__)
+        "For a USB or Bluetooth mouse. Touch has its own Look Speed on the Touch tab.");
+#else
         "The mouse locks to the window while the game runs; press <b>F1</b> for this menu.");
+#endif
 
     // Shown on the Controls tab, above the mappings, instead
     // (lib-patches/RecompFrontend/0007).
@@ -157,6 +183,10 @@ void trw::config::add_general_options(recomp::config::Config& general) {
     recompui::config::show_option_on_controls_tab(general_tab::id, look_spring_override_id, 0);
     for (int port = 1; port < 4; port++) {
         recompui::config::show_option_on_controls_tab(general_tab::id, look_spring_override_id + "_p" + std::to_string(port + 1), port);
+    }
+    recompui::config::show_option_on_controls_tab(general_tab::id, invert_look_id, 0);
+    for (int port = 1; port < 4; port++) {
+        recompui::config::show_option_on_controls_tab(general_tab::id, invert_look_id + "_p" + std::to_string(port + 1), port);
     }
     recompui::config::show_option_on_controls_tab(general_tab::id, general_tab::options::background_input_mode);
 }
@@ -187,6 +217,21 @@ bool trw::config::get_look_spring_override(int port) {
         return false;
     }
     std::string id = port == 0 ? look_spring_override_id : look_spring_override_id + "_p" + std::to_string(port + 1);
+    return std::get<bool>(recompui::config::get_general_config().get_option_value(id));
+}
+
+bool trw::config::get_invert_look(int port) {
+    if (port < 0 || port > 3) {
+        return true;
+    }
+    if (!options_added) {
+        return true;
+    }
+    // Netplay: this PC's player, whatever port it plays on, has player 1's.
+    if (trw::netplay::active()) {
+        port = 0;
+    }
+    std::string id = port == 0 ? invert_look_id : invert_look_id + "_p" + std::to_string(port + 1);
     return std::get<bool>(recompui::config::get_general_config().get_option_value(id));
 }
 

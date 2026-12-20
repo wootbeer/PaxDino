@@ -24,6 +24,8 @@
 #include <thread>
 #include <vector>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <exception>
 
 #include "nfd.h"
@@ -71,6 +73,7 @@ extern char** environ;
 #include "trw_portable.h"
 #include "trw_command_line.h"
 #include "trw_restart.h"
+#include "trw_android.h"
 #include "trw_steam.h"
 #include "trw_crosshair.h"
 #include "trw_launcher_art.h"
@@ -103,7 +106,7 @@ namespace trw {
 
 static const std::string program_name = "PaxDino: Rage Wars Recomp";
 static const std::u8string program_id = u8"trwrecomp";
-static const std::string version_string = "0.1.10";
+static const std::string version_string = "0.1.11";
 
 template <typename... Ts>
 [[noreturn]] static void exit_error(const char* fmt, Ts... args) {
@@ -229,6 +232,47 @@ static ultramodern::gfx_callbacks_t::gfx_data_t create_gfx() {
             controller_db = beside;
         }
     }
+#if defined(__ANDROID__)
+    // Android: without the list's Xbox entries (Microsoft's vendor id). Its Android entries for
+    // the Xbox Series controller disagree about which axes are the triggers and the right stick,
+    // and a wired one on a Moto G60 got one with a trigger on a right-stick axis: remapping
+    // caught the wrong input and the camera (right stick) drifted. SDL's own mapping, or the
+    // one it builds from Android's standard gamepad axes, is right for Xbox pads.
+    {
+        // Read with SDL: on Android assets/ is inside the APK, which std::ifstream can't open.
+        std::string text;
+        if (SDL_RWops* rw = SDL_RWFromFile(controller_db.c_str(), "rb")) {
+            const Sint64 size = SDL_RWsize(rw);
+            if (size > 0) {
+                text.resize((size_t)size);
+                text.resize(SDL_RWread(rw, text.data(), 1, (size_t)size));
+            }
+            SDL_RWclose(rw);
+        }
+        std::istringstream in(text);
+        // Written to the app's storage (the working folder), by its full path: SDL looks for a
+        // relative one inside the APK.
+        std::error_code cwd_ec;
+        const std::string filtered = (std::filesystem::current_path(cwd_ec) / "gamecontrollerdb-android.txt").string();
+        std::ofstream out(filtered, std::ios::trunc);
+        if (!text.empty() && out) {
+            std::string line;
+            int dropped = 0;
+            while (std::getline(in, line)) {
+                const bool android = line.find("platform:Android") != std::string::npos;
+                const bool microsoft = line.size() > 12 && line.compare(8, 4, "5e04") == 0;
+                if (android && microsoft) {
+                    dropped++;
+                    continue;
+                }
+                out << line << '\n';
+            }
+            out.close();
+            controller_db = filtered;
+            fprintf(stderr, "[TRW] controller list: %d Android Xbox entries left to SDL\n", dropped);
+        }
+    }
+#endif
     SDL_SetHint(SDL_HINT_GAMECONTROLLERCONFIG_FILE, controller_db.c_str());
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK | SDL_INIT_HAPTIC) != 0) {
@@ -275,11 +319,17 @@ static ultramodern::renderer::WindowHandle create_window(ultramodern::gfx_callba
     uint32_t flags = SDL_WINDOW_RESIZABLE;
 #if defined(__APPLE__)
     flags |= SDL_WINDOW_METAL;
-#elif defined(RT64_SDL_WINDOW_VULKAN)
-    // Only defined on Linux (see CMakeLists.txt) -- Windows uses plume's
-    // D3D12 backend instead, which doesn't need an SDL window flag (it
-    // talks to the GPU through the raw HWND returned below).
+#elif defined(RT64_SDL_WINDOW_VULKAN) || defined(__ANDROID__)
+    // Linux (see CMakeLists.txt) and Android -- Windows uses plume's D3D12
+    // backend instead, which doesn't need an SDL window flag (it talks to the
+    // GPU through the raw HWND returned below). On Android the flag matters
+    // too: without it SDL connects an EGL surface to the window, after which
+    // Vulkan can't create its own.
     flags |= SDL_WINDOW_VULKAN;
+#endif
+#if defined(__ANDROID__)
+    // Always fullscreen on Android: SDL then hides the system bars.
+    flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 #endif
 
     // 16:9, two thirds of the screen's height (in real pixels, so not tiny
@@ -876,10 +926,15 @@ namespace {
             option->set_padding_bottom(11.0f);
         };
         slim(options->add_start_game_or_load_rom_option());
+        // On Android too: the game computes the same on a phone as on a PC
+        // (lib-patches/N64Recomp/0003 and N64ModernRuntime/0007, the field of
+        // view in src/game/extras.cpp).
         slim(options->add_option("Netplay", [] { trw::online_menu::open(supported_games[0].game_id); }));
         slim(options->add_settings_option());
         trw::presets::add_launcher_option(options);
+#if !defined(__ANDROID__)
         slim(options->add_option("Add to Steam", on_add_to_steam));
+#endif
         slim(options->add_option("About", on_about));
         slim(options->add_exit_option());
     }
@@ -958,6 +1013,12 @@ namespace {
 static std::filesystem::path started_in;
 
 int main(int argc, char** argv) {
+#if defined(__ANDROID__)
+    // Logs to logcat and log.txt, the renderer's window after a trip to the
+    // background, and the app's storage as the working directory
+    // (src/android/android_startup.cpp).
+    trw::android::startup();
+#endif
     {
         std::error_code ec;
         started_in = std::filesystem::current_path(ec);
@@ -1145,6 +1206,9 @@ int main(int argc, char** argv) {
     recompui::config::finalize();
     plume::deviceLostCallback = on_graphics_device_lost;
     trw::presets::apply_first_launch();
+#if defined(__ANDROID__)
+    trw::android::load_gpu_driver();
+#endif
     // The command line's: --help, then its settings for this run.
     if (trw::cli::options().help) {
         trw::cli::tell(program_name, trw::cli::help_text(program_name + " " + version_string));
@@ -1159,6 +1223,9 @@ int main(int argc, char** argv) {
     }
     trw::controls::update_controller_profiles(recomp::get_config_path());
     trw::chat::update_profiles(recomp::get_config_path());
+#if defined(__ANDROID__)
+    trw::chat::update_android_profiles(recomp::get_config_path());
+#endif
 
     // Read from the just-loaded config; takes effect on the next launch if
     // changed in the menu.
@@ -1210,7 +1277,11 @@ int main(int argc, char** argv) {
         .get_game_thread_name = get_game_thread_name,
     };
 
+#if !defined(__ANDROID__)
+    // Restart in the menu (and the quit prompt). Not on Android: an app
+    // can't start itself again from here, so it would only close.
     trw::restart::install();
+#endif
     recompui::register_launcher_init_callback(launcher_init);
     recompui::register_launcher_update_callback(launcher_update);
 
@@ -1257,5 +1328,11 @@ int main(int argc, char** argv) {
     // other N64Recomp projects' main()).
     fflush(stdout);
     fflush(stderr);
+#if defined(__ANDROID__)
+    // A quit, not a crash: no "closed unexpectedly" at the next start
+    // (LogFiles.java).
+    std::remove("running");
+    trw::android::gpu_driver_ran();
+#endif
     std::_Exit(EXIT_SUCCESS);
 }

@@ -24,6 +24,7 @@
 #include "elements/ui_label.h"
 #include "elements/ui_modal.h"
 #include "elements/ui_text_input.h"
+#include "trw_chat.h"
 #include "trw_config.h"
 #include "trw_controls.h"
 #include "trw_netplay.h"
@@ -890,8 +891,125 @@ namespace {
     const std::string netplay_tab_id = "netplay";
     std::atomic<bool> leave_requested{ false }; // Leave Game: start again on the Netplay screen
 
+    // The menu's Netplay tab's Chat: every line of the session's chat (the
+    // box over the game hides while the menu is up), newest at the bottom,
+    // kept up to date while it's shown; and a line to send from (Enter or
+    // Send; on a phone the on-screen keyboard comes up for it).
+    class ChatPanel : public Container {
+        Element* list = nullptr;
+        TextInput* input = nullptr;
+        std::string typed;
+        uint64_t shown_version = UINT64_MAX;
+#if defined(__ANDROID__)
+        // While typing on a phone the on-screen keyboard covers the lower
+        // half of the screen: the cards above the chat step aside and the
+        // list is shorter, so the line typed into stays above it.
+        Element* above = nullptr;
+        bool typing = false;
+        bool typing_shown = false;
+#endif
+
+        void make_list(ContextId context) {
+            list = context.create_element<Container>(this, FlexDirection::Column, JustifyContent::FlexStart);
+            list->set_gap(4.0f);
+            list->set_width(100.0f, Unit::Percent);
+            list->set_height(220.0f);
+            list->set_overflow_y(Overflow::Auto);
+        }
+
+        void send() {
+            if (typed.empty()) {
+                return;
+            }
+            if (trw::chat::send_message(typed)) {
+                typed.clear();
+                input->set_text("");
+            }
+        }
+
+    protected:
+        std::string_view get_type_name() override { return "ChatPanel"; }
+
+        void process_event(const Event& e) override {
+            if (e.type != EventType::Update) {
+                return;
+            }
+#if defined(__ANDROID__)
+            if (typing != typing_shown) {
+                typing_shown = typing;
+                if (above != nullptr) {
+                    above->set_display(typing ? Display::None : Display::Flex);
+                }
+                list->set_height(typing ? 96.0f : 220.0f);
+                shown_version = UINT64_MAX; // to the newest again
+            }
+#endif
+            if (trw::chat::take_panel_send()) {
+                send();
+            }
+            if (trw::chat::history_version() != shown_version) {
+                uint64_t version = 0;
+                std::vector<std::string> lines = trw::chat::history(version);
+                shown_version = version;
+                ContextId context = get_current_context();
+                list->clear_children();
+                if (lines.empty()) {
+                    text_label(context, list, "No chat yet.", kSmallSize, theme::color::TextDim);
+                }
+                Label* last = nullptr;
+                for (const std::string& line : lines) {
+                    last = text_label(context, list, line, kSmallSize);
+                }
+                if (last != nullptr) {
+                    last->scroll_into_view(false);
+                }
+            }
+            queue_update();
+        }
+
+    public:
+        // above: what steps aside while typing on a phone.
+        ChatPanel(ResourceId rid, Element* parent, Element* above_chat)
+            : Container(rid, parent, FlexDirection::Column, JustifyContent::FlexStart, Events(EventType::Update)) {
+            ContextId context = get_current_context();
+            set_gap(10.0f);
+            set_width(100.0f, Unit::Percent);
+#if defined(__ANDROID__)
+            above = above_chat;
+#else
+            (void)above_chat;
+#endif
+            make_list(context);
+            Element* send_row = context.create_element<Container>(this, FlexDirection::Row, JustifyContent::FlexStart);
+            send_row->set_gap(16.0f);
+            send_row->set_align_items(AlignItems::Center);
+            send_row->set_width(100.0f, Unit::Percent);
+            send_row->set_as_navigation_container(NavigationType::Horizontal);
+            input = context.create_element<TextInput>(send_row);
+            input->set_flex(1.0f, 1.0f, 0.0f);
+            input->set_font_size(kTextSize);
+            input->add_text_changed_callback([this](const std::string& text) {
+                typed = text.size() > trw::chat::kMaxLength ? text.substr(0, trw::chat::kMaxLength) : text;
+            });
+            input->set_focus_callback([this](bool focused) {
+                trw::chat::set_panel_focused(focused);
+#if defined(__ANDROID__)
+                typing = focused;
+#endif
+            });
+            Button* send_button = context.create_element<Button>(send_row, "Send", ButtonStyle::Primary);
+            send_button->add_pressed_callback([this] { send(); });
+            queue_update();
+        }
+
+        ~ChatPanel() override {
+            trw::chat::set_panel_focused(false);
+        }
+    };
+
     // The menu's Netplay tab (F2) in a session, laid out as the launcher's
-    // screen: the players' panel, and the session's beside it.
+    // screen: the players' panel, and the session's beside it; the chat
+    // below.
     void create_netplay_tab_contents(ContextId context, Element* parent) {
         Element* column = context.create_element<Container>(parent, FlexDirection::Column, JustifyContent::FlexStart);
         column->set_padding(24.0f);
@@ -940,14 +1058,22 @@ namespace {
             text_label(context, session_card, "Settings for everyone: " + settings_line(trw::config::describe_shared_settings(*shared)),
                 kSmallSize, theme::color::TextDim);
         }
+#if defined(__ANDROID__)
+        text_label(context, session_card, "Chat: CHAT on the screen, or the Chat button (Controls tab).", kSmallSize, theme::color::TextDim);
+#else
         text_label(context, session_card, "Chat: T (and Enter in a match).", kSmallSize, theme::color::TextDim);
+#endif
         // Out of the session, back to the Netplay screen: the game can't
         // leave a session as it runs, so PaxDino starts again.
         Button* leave = context.create_element<Button>(session_card, "Leave Game", ButtonStyle::Danger, ButtonSize::Large);
         leave->add_pressed_callback([] {
             recompui::open_choice_prompt(
                 "Leave this game?",
+#if defined(__ANDROID__)
+                "PaxDino closes: open it again to play online. Anyone still in the game plays on without you.",
+#else
                 "PaxDino restarts on the Netplay screen. Anyone still in the game plays on without you.",
+#endif
                 "Leave",
                 "Cancel",
                 [] {
@@ -961,6 +1087,10 @@ namespace {
         });
         text_label(context, session_card, "Enhancements, Unlocks, Cheats and Mods come back after the session.",
             kSmallSize, theme::color::TextDim);
+
+        Element* chat_card = card(context, column, "Chat");
+        chat_card->set_width(100.0f, Unit::Percent);
+        context.create_element<ChatPanel>(chat_card, cards);
     }
 }
 

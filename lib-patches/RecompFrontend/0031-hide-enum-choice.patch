@@ -1,0 +1,62 @@
+Hide a choice of an enum option for the rest of the run (hide_enum_choice): a GPU driver
+that was removed goes from the GPU Driver list at once.
+
+--- a/recompui/include/recompui/config.h
++++ b/recompui/include/recompui/config.h
+@@ -158,6 +158,10 @@
+         // Another button under the same option, below the first.
+         void add_more_option_button(const std::string &option_id, const std::string &label, std::function<void()> callback);
+         const std::vector<OptionButton> *get_more_option_buttons(const std::string &option_id);
++        // Takes a choice (by its index) out of an enum option's list for the rest of the run, as a
++        // GPU driver that was removed. Pass the option's config to show the change at once.
++        void hide_enum_choice(recomp::config::Config &config, const std::string &option_id, uint32_t enum_index);
++        bool is_enum_choice_hidden(const std::string &option_id, uint32_t enum_index);
+         // The option (by its id) is greyed out while `disabled` returns true;
+         // checked on the UI thread each frame its options page is shown.
+         void set_option_disabled_while(const std::string &option_id, std::function<bool()> disabled);
+--- a/recompui/src/config/ui_config.cpp
++++ b/recompui/src/config/ui_config.cpp
+@@ -1,4 +1,5 @@
+ #include "recompui/config.h"
++#include <unordered_set>
+ #include "elements/ui_modal.h"
+ #include "elements/ui_icon_button.h"
+ #include "ui_config_page_options_menu.h"
+@@ -231,6 +232,19 @@
+         return it != more_option_buttons.end() ? &it->second : nullptr;
+     }
+ 
++    static std::unordered_map<std::string, std::unordered_set<uint32_t>> hidden_enum_choices;
++
++    void config::hide_enum_choice(recomp::config::Config &config, const std::string &option_id, uint32_t enum_index) {
++        hidden_enum_choices[option_id].insert(enum_index);
++        // Greyed out too, and the list is redrawn.
++        config.update_enum_option_disabled(option_id, enum_index, true);
++    }
++
++    bool config::is_enum_choice_hidden(const std::string &option_id, uint32_t enum_index) {
++        auto it = hidden_enum_choices.find(option_id);
++        return it != hidden_enum_choices.end() && it->second.contains(enum_index);
++    }
++
+     static std::unordered_map<std::string, std::function<bool()>> option_disabled_checks;
+ 
+     void config::set_option_disabled_while(const std::string &option_id, std::function<bool()> disabled) {
+--- a/recompui/src/config/ui_config_option.cpp
++++ b/recompui/src/config/ui_config_option.cpp
+@@ -1,4 +1,5 @@
+ #include "ui_config_option.h"
++#include "recompui/config.h"
+ 
+ namespace recompui {
+ 
+@@ -181,6 +182,9 @@
+         bool enum_disabled = all_disabled || config->get_enum_option_disabled(option_index, i);
+         auto opt_element = radio->get_option_element(i);
+         opt_element->set_enabled(!enum_disabled);
++        if (recompui::config::is_enum_choice_hidden(option_id, i)) {
++            opt_element->display_hide();
++        }
+     }
+ };
+ 

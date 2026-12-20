@@ -24,6 +24,8 @@
 #include "trw_input_record.h"
 #include "trw_netplay.h"
 #include "trw_pak.h"
+#include "trw_touch.h"
+#include "trw_android.h"
 
 #include <algorithm>
 #include <atomic>
@@ -63,6 +65,12 @@ extern "C" int trw_pause_resume_direction(void);
 namespace {
     using recompinput::GameInput;
     using recompinput::InputField;
+
+    // recompinput::game_input_disabled() as last seen by the game's input
+    // reads. Event watches use this: they can run on Android's UI thread,
+    // which must never wait for the UI's lock (a file picker holds it until
+    // the picker closes, and the picker can't close while that thread waits).
+    std::atomic<bool> ui_up_seen{ true };
 
     // N64 controller button bits.
     constexpr uint16_t BTN_A = 0x8000;
@@ -233,6 +241,13 @@ namespace {
     // The controller port the mouse and keyboard play on: port 1 in single
     // player, otherwise the player the keyboard is assigned to (Controls tab,
     // Assign players); -1 if none.
+#if defined(__ANDROID__)
+    // The touch controls' port: this device's player in netplay, else player 1.
+    int touch_port() {
+        return trw::netplay::active() ? trw::netplay::local_port() : 0;
+    }
+#endif
+
     int mouse_port() {
         // Netplay: this PC's player, whatever its port.
         if (trw::netplay::active()) {
@@ -434,7 +449,7 @@ namespace {
             mouse_buttons.fetch_and(~SDL_BUTTON(event->button.button));
             break;
         case SDL_KEYDOWN:
-            if (event->key.repeat == 0 && !recompinput::game_input_disabled()) {
+            if (event->key.repeat == 0 && !ui_up_seen.load()) {
                 SDL_Scancode sc = event->key.keysym.scancode;
                 if (sc == SDL_SCANCODE_ESCAPE) {
                     escape_presses.fetch_add(1);
@@ -706,6 +721,54 @@ namespace {
         uint32_t paused = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + 0x1407D4);
         return mode <= 4 || mode == 8 || mode == 20 || paused != 0;
     }
+
+#if defined(__ANDROID__)
+    // The on-screen touch controls (include/trw_touch.h), added to port 1's
+    // read. In a match their stick moves (the C buttons, as the keys and a
+    // controller's left stick) and a drag on the right side looks (applied
+    // with the mouse's, camera_begin); in the menus their stick is the N64
+    // stick.
+    void add_touch_input(uint16_t* buttons, float* x, float* y) {
+        using trw::touch::Mode;
+        if (trw::controls::rdram == nullptr || recompinput::game_input_disabled()) {
+            trw::touch::set_mode(Mode::Hidden);
+            return;
+        }
+        bool match = current_screen() == Screen::Game && match_live();
+        trw::touch::set_mode(match ? Mode::Match : Mode::Menus);
+        uint16_t held = trw::touch::buttons();
+        float tx = 0.0f, ty = 0.0f;
+        trw::touch::stick(tx, ty);
+        if (match) {
+            // The team select at the start of a team match (see the mouse's,
+            // get_input_for_port): the stick points at a team, Fire picks it.
+            uint32_t player = player_on_port(touch_port());
+            bool team_select = player != 0 && *guest_word(player + 0x11B4) != 0 && (int32_t)*guest_word(player + 0xCC8) < 0;
+            if (team_select) {
+                if (held & BTN_Z) {
+                    held = (uint16_t)((held & ~BTN_Z) | BTN_A);
+                }
+                if (tx * tx + ty * ty > 0.04f) {
+                    *x = tx;
+                    *y = ty;
+                }
+            }
+            else {
+                constexpr uint16_t BTN_C_UP = 0x0008, BTN_C_DOWN = 0x0004, BTN_C_LEFT = 0x0002, BTN_C_RIGHT = 0x0001;
+                constexpr float threshold = 0.38f; // eight ways
+                if (ty > threshold) held |= BTN_C_UP;
+                if (ty < -threshold) held |= BTN_C_DOWN;
+                if (tx < -threshold) held |= BTN_C_LEFT;
+                if (tx > threshold) held |= BTN_C_RIGHT;
+            }
+        }
+        else if (std::fabs(tx) > std::fabs(*x) || std::fabs(ty) > std::fabs(*y)) {
+            *x = tx;
+            *y = ty;
+        }
+        *buttons |= held;
+    }
+#endif
 }
 
 namespace {
@@ -1768,6 +1831,16 @@ static trw::inputrec::Extras take_read_extras(int port) {
             turn_pending_x = turn_pending_y = 0.0f;
         }
     }
+#if defined(__ANDROID__)
+    // The touch controls' drag, taken here like the mouse's so it goes with
+    // the read (in netplay, to every player).
+    if (port == touch_port()) {
+        float touch_yaw, touch_pitch;
+        trw::touch::take_look(touch_yaw, touch_pitch);
+        extras.yaw += touch_yaw;
+        extras.pitch += touch_pitch;
+    }
+#endif
     return extras;
 }
 
@@ -1801,12 +1874,18 @@ static void stick_look(int port, float& x, float& y, uint32_t& flags, float& yaw
     if (!active) {
         return;
     }
+    // Invert Look Up/Down off: up looks up. Only here, in a match, so the
+    // menus, the pause, the wheel and the team select keep the stick as is.
+    // Before the read is sent, so in netplay the others get it as played.
+    if (!trw::config::get_invert_look(port)) {
+        y = -y;
+    }
     float sensitivity = trw::config::get_stick_sensitivity();
     if (aims) {
         // Full tilt 2.4 rad/s; a little centre zone so a resting stick stays.
         constexpr float kLookFull = 2.4f, kLookCurve = 1.6f, kCentre = 0.1f;
         float a = std::max(0.0f, (std::fabs(y) - kCentre) / (1.0f - kCentre));
-        // Stick up (+y) looks down, as the game has it.
+        // Stick up (+y) looks down, as the game has it (after Invert Look).
         pitch_rate = -std::copysign(kLookFull * sensitivity * std::pow(a, kLookCurve), y);
         y = 0.0f;
     }
@@ -1877,6 +1956,15 @@ bool trw::controls::get_input(int player_index, uint16_t* buttons, float* x, flo
     // input; otherwise, what the game gets is recorded if asked.
     bool ret;
     trw::inputrec::Extras extras{};
+    if (player_index == 0) {
+        ui_up_seen.store(recompinput::game_input_disabled());
+    }
+#if defined(__ANDROID__)
+    // In the background the game waits here (not in netplay: the others go on).
+    if (player_index == 0 && !trw::netplay::active()) {
+        trw::android::wait_while_in_background();
+    }
+#endif
     if (trw::netplay::active()) {
         // Netplay: at the sweep's first port, this PC's player's read goes to
         // the other player and every port's read for this sweep comes back.
@@ -1889,11 +1977,14 @@ bool trw::controls::get_input(int player_index, uint16_t* buttons, float* x, flo
             trw::inputrec::PortRead read{};
             boot_skipped = false;
             uint16_t local_buttons = 0;
-            // Chat opens in a match and in the game's menus, not paused.
+            // Chat opens from the start of the session (the boot screens and
+            // the title, as the game's menus: Enter isn't Chat there), in a
+            // match and in the game's menus, not paused.
             Screen chat_screen = current_screen();
-            bool chat_allowed = chat_screen == Screen::Game || chat_screen == Screen::Menu;
+            bool chat_allowed = chat_screen == Screen::Game || chat_screen == Screen::Menu ||
+                chat_screen == Screen::Title || chat_screen == Screen::Boot;
             trw::chat::set_allowed(chat_screen == Screen::Game ? trw::chat::Where::Match
-                : chat_screen == Screen::Menu ? trw::chat::Where::Menus : trw::chat::Where::Nowhere);
+                : chat_allowed ? trw::chat::Where::Menus : trw::chat::Where::Nowhere);
             read.response = get_input_for_port(local, &local_buttons, &read.x, &read.y) ? 1 : 0;
             read.extras = take_read_extras(local);
             // Chat: nothing pressed while typing, nor what the Chat
@@ -2065,6 +2156,16 @@ void trw::controls::camera_begin() {
         return;
     }
     log_camera_frame();
+    // The touch controls' look drag since the last frame (Android; in the
+    // deterministic mode it goes with the controller read instead,
+    // take_read_extras).
+    float touch_yaw = 0.0f, touch_pitch = 0.0f;
+#if defined(__ANDROID__)
+    if (!ultramodern::is_deterministic()) {
+        trw::touch::take_look(touch_yaw, touch_pitch);
+    }
+    trw::android::perf_frame();
+#endif
     // Deterministic mode: each port's turn taken at its controller reads (the
     // mouse's and the stick's).
     if (ultramodern::is_deterministic()) {
@@ -2111,7 +2212,16 @@ void trw::controls::camera_begin() {
         turn_player_by(look_player, turn_pending_x * scale, turn_pending_y * scale);
         turn_pending_x = turn_pending_y = 0.0f;
     }
+    if (touch_yaw != 0.0f || touch_pitch != 0.0f) {
+        turn_player_radians(look_player, touch_yaw, touch_pitch);
+    }
 }
+
+#if defined(__ANDROID__)
+void trw::controls::touch_weapon_step(int step) {
+    wheel_steps.fetch_add(step);
+}
+#endif
 
 void trw::controls::display_list_sent(uint32_t) {
     std::scoped_lock lock(turn_mutex);
@@ -2125,6 +2235,11 @@ uint16_t trw::controls::buttons_held(int port) {
 static bool get_input_for_port(int player_index, uint16_t* buttons, float* x, float* y) {
     // Netplay: this PC's own controls (its player 1's) drive its port.
     bool ret = recompinput::profiles::get_n64_input(trw::netplay::active() ? 0 : player_index, buttons, x, y);
+#if defined(__ANDROID__)
+    if (player_index == touch_port()) {
+        add_touch_input(buttons, x, y);
+    }
+#endif
     // The keys' and controllers' own input, before the mouse is added. Shift
     // (L by default) goes with a click (Shift and a click steps a setting
     // back), so it doesn't count.
@@ -2371,6 +2486,10 @@ static bool get_input_for_port(int player_index, uint16_t* buttons, float* x, fl
     // points there instead of turning the view, and a left click is A.
     bool team_select = player != 0 && *guest_word(player + 0x11B4) != 0 && (int32_t)*guest_word(player + 0xCC8) < 0;
     bool relative = SDL_GetRelativeMouseMode() == SDL_TRUE;
+#if defined(__ANDROID__)
+    // The touch controls' look goes the mouse's way.
+    relative = relative || (player_index == touch_port() && trw::touch::mode() == trw::touch::Mode::Match);
+#endif
     mouse_aims_player[player_index].store(relative && !team_select ? player : 0);
     bool look = relative && fresh_poll.exchange(false);
     if (pick.phase != 0 && wheel_base == 0) {

@@ -499,16 +499,57 @@ extern "C" void trw_camera_begin(uint8_t*) {
     trw::controls::camera_begin();
 }
 
+// The same on every device: the projection is part of the game's memory, and
+// in netplay a PC and a phone must compute it alike. Each C library's tan and
+// atan can differ in the last bit; these use only +, -, *, / and sqrt (exact
+// by IEEE 754 everywhere; Android builds don't fuse them, cmake/Android.cmake).
+namespace {
+    // For 0 <= x < pi / 2 (half a field of view): sine and cosine by their
+    // series, to double precision.
+    double portable_tan(double x) {
+        double x2 = x * x;
+        double sin_sum = 0.0, cos_sum = 0.0;
+        double sin_term = x, cos_term = 1.0;
+        for (int n = 1; n <= 16; n++) {
+            sin_sum += sin_term;
+            cos_sum += cos_term;
+            sin_term *= -x2 / double((2 * n) * (2 * n + 1));
+            cos_term *= -x2 / double((2 * n - 1) * (2 * n));
+        }
+        return sin_sum / cos_sum;
+    }
+
+    // Halved twice (atan t = 2 atan(t / (1 + sqrt(1 + t^2)))), so the series
+    // works on at most tan(pi / 8).
+    double portable_atan(double t) {
+        bool negative = t < 0.0;
+        if (negative) {
+            t = -t;
+        }
+        double scale = 1.0;
+        while (t > 0.4) {
+            t = t / (1.0 + std::sqrt(1.0 + t * t));
+            scale *= 2.0;
+        }
+        double t2 = t * t, term = t, sum = 0.0;
+        for (int n = 0; n < 40; n++) {
+            sum += term / double(2 * n + 1);
+            term *= -t2;
+        }
+        return negative ? -sum * scale : sum * scale;
+    }
+}
+
 extern "C" uint32_t trw_field_of_view(uint8_t*, uint32_t fovy_bits) {
     float setting = trw::config::get_field_of_view();
     if (setting == 90.0f) {
         return fovy_bits;
     }
-    constexpr float deg = 3.14159265f / 180.0f;
+    constexpr double deg = 3.14159265358979323846 / 180.0;
     float fovy;
     std::memcpy(&fovy, &fovy_bits, sizeof(fovy));
-    float scale = std::tan(setting * 0.5f * deg); // tan(45 degrees) is 1
-    fovy = 2.0f * std::atan(std::tan(fovy * 0.5f * deg) * scale) / deg;
+    double scale = portable_tan(double(setting) * 0.5 * deg); // tan(45 degrees) is 1
+    fovy = float(2.0 * portable_atan(portable_tan(double(fovy) * 0.5 * deg) * scale) / deg);
     std::memcpy(&fovy_bits, &fovy, sizeof(fovy));
     return fovy_bits;
 }

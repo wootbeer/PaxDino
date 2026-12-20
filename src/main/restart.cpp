@@ -16,7 +16,7 @@
 
 #if defined(_WIN32)
 #include <Windows.h>
-#else
+#elif !defined(__ANDROID__)
 #include <spawn.h>
 #include <unistd.h>
 extern char** environ;
@@ -77,6 +77,10 @@ void trw::restart::start_again(const char* argument) {
     else {
         std::fprintf(stderr, "Couldn't start the game again (error %lu)\n", GetLastError());
     }
+#elif defined(__ANDROID__)
+    // An app can't start itself again from native code: the game just closes.
+    (void)argument;
+    std::fprintf(stderr, "[TRW] starting again isn't done on Android; the game closes\n");
 #else
     unsetenv("PAXDINO_NETPLAY");
     unsetenv("PAXDINO_AUTOSTART");

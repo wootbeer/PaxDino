@@ -13,6 +13,10 @@ namespace trw::upnp {
     void open(uint16_t port, const std::string& local_ip);
     // Takes the mapping away again (if there is one), also off the UI's thread.
     void close();
+    // The same, waiting for the router's answer (a few seconds at most): as
+    // PaxDino closes, so the forward doesn't stay behind on the router and
+    // keep another PC or phone from hosting on the same port.
+    void close_now();
     // How it went, for the host's screen: "" while asking or if not tried.
     std::string status();
 }

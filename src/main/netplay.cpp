@@ -287,7 +287,11 @@ namespace {
     template <typename... Args>
     void net_log(const char* fmt, Args... args) {
         std::fprintf(stderr, "[NET] ");
-        std::fprintf(stderr, fmt, args...);
+        if constexpr (sizeof...(Args) == 0) {
+            std::fputs(fmt, stderr);
+        } else {
+            std::fprintf(stderr, fmt, args...);
+        }
         std::fprintf(stderr, "\n");
         std::fflush(stderr);
     }
@@ -1606,7 +1610,11 @@ namespace {
         net_log("player %d's game is somewhere else entirely (mode %u arena %u there, %u %u here)", port + 1,
             there & 0xFF, (there >> 8) & 0xFF, here & 0xFF, (here >> 8) & 0xFF);
         trw::online_menu::show_message("The games are far out of step: another player's game is somewhere else\n"
+#if defined(__ANDROID__)
+            "entirely. Quit (MENU, then Quit) and start a new online session.", 30);
+#else
             "entirely. Quit (F1, then Quit) and start a new online session.", 30);
+#endif
     }
 
     // Every so often each game's hash and place, compared with the others'.
@@ -2360,6 +2368,11 @@ void trw::netplay::shutdown() {
                 send_control(Leave, peers[port]);
             }
         }
+    }
+    // The host's port forward off the router (left there, it stops another
+    // PC or phone on the same network hosting on that port for hours).
+    if (local == 0) {
+        trw::upnp::close_now();
     }
 }
 

@@ -34,6 +34,11 @@ namespace trw::controls {
     // Netplay: the character a controller port's player has (from the match
     // now, or the last one), as the game names it; "" if not known yet.
     std::string character_name(int port);
+#if defined(__ANDROID__)
+    // The touch controls' weapon buttons (src/android/touch_controls.cpp):
+    // the next (1) or previous (-1) weapon, as the mouse wheel.
+    void touch_weapon_step(int step);
+#endif
     // Set at boot (tlb_views.cpp) so the controls can read the game's state.
     extern uint8_t* rdram;
 }

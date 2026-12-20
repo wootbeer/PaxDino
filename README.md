@@ -13,7 +13,7 @@ included.** You need your own dump of the game to build or play this.
 By [wootbeer](https://github.com/wootbeer).
 
 ## Features
-- Runs natively on Windows. Linux and Steam Deck builds are experimental.
+- Runs natively on Windows. Linux, Steam Deck and Android builds are experimental.
 - Widescreen. 
 - High resolutions and framerates.
 - Bloom, anti-aliasing, and more.
@@ -21,7 +21,7 @@ By [wootbeer](https://github.com/wootbeer).
 - Mouse and keyboard controls in game menus.
 - Local multiplayer, up to 4 players, each with their own controller or the
   keyboard.
-- Online netplay, 2 to 4 players, each on their own PC with their own view:
+- Online netplay, 2 to 4 players, each on their own PC or phone with their own view:
   join codes, public games and chat. Everyone needs the same PaxDino build.
 - Earn medals in bot matches.
 - Co-op Frag Tag trial bug fixed (needs the 1.0 USA ROM).
@@ -31,7 +31,8 @@ By [wootbeer](https://github.com/wootbeer).
 - Adjustable reverb.
 - Unlocks and cheats in the settings, no codes needed.
 - Add to Steam from the launcher, with artwork.
-- Restart button in the menu, for settings that apply at the next start.
+- Restart button in the menu, for settings that apply at the next start (PC;
+  on Android close the app and open it again).
 - Command line options (see below).
 - Custom crosshairs.
 - And much, much more.
@@ -82,7 +83,8 @@ Everyone needs the same PaxDino version and their own game file.
 **Playing**
 - The host runs the menus. Everyone picks their own character and loadout.
 - Chat: **T** in the menus, **T** or **Enter** in a match.
-- **F2** shows the players and their ping, and has **Leave Game**.
+- **F2** shows the players and their ping, the whole chat with a line to
+  send from, and **Leave Game**.
 - If the host leaves, you can keep playing and use the menus yourself.
 
 **If you can't connect**
@@ -102,6 +104,20 @@ Get the latest build from the [Releases](https://github.com/wootbeer/PaxDino/rel
 
 On Steam Deck, in Desktop Mode, use **Add to Steam** on the launcher (or "Add a
 Non-Steam Game" in Steam), then play it from Gaming Mode.
+
+- **Android (experimental):** install `PaxDino-<version>-android.apk` (64-bit,
+  Android 9 or newer). Tap **Load ROM** in the launcher and pick your dump.
+  Touch controls show when no controller is connected (the **Touch** tab sets
+  them up). Netplay works with PCs and other phones: tap **CHAT** in the top
+  right corner to chat (a controller's left stick click does too; the Touch
+  tab can hide the button); **MENU** then the **Netplay** tab shows the
+  players, the whole chat and Leave Game (which closes the app: open it
+  again to play online). No custom music on Android yet. On Snapdragon you
+  can install a custom GPU driver such as Turnip: **Graphics** tab, **GPU
+  Driver**, **Install Driver** (**Remove Driver** takes it away). To send a
+  log, long-press the app icon and pick **Share log**. For updates, add
+  `https://github.com/wootbeer/PaxDino` in Obtainium: each new APK installs
+  over the last.
 
 ## Controls
 Mouse and keyboard defaults. Change them on the Controls tab. F1 opens the
@@ -129,7 +145,7 @@ See [BUILDING.md](BUILDING.md).
 
 Known:
 - Beta.
-- Linux and Steam Deck builds are experimental.
+- Linux, Steam Deck and Android builds are experimental.
 - Netplay: Controller Paks (saves and profiles) aren't used online yet.
 
 Else:

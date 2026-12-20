@@ -75,6 +75,11 @@ add_compile_definitions(
     __PRFCHWINTRIN_H
 )
 
+# Host-built tools and pre-generated sources when cross-compiling, and SDL2,
+# FreeType and nfd for Android (android/README.md). Both do nothing on desktop.
+include(${CMAKE_SOURCE_DIR}/cmake/CrossCompile.cmake)
+include(${CMAKE_SOURCE_DIR}/cmake/Android.cmake)
+
 # Local fixes to the submodules (lib-patches/), applied at configure time.
 include(${CMAKE_SOURCE_DIR}/cmake/ApplyLibPatches.cmake)
 trw_apply_lib_patches(rt64 rt64)
@@ -137,8 +142,14 @@ endif()
 target_sources(RecompiledFuncs PRIVATE ${FUNC_C_SOURCES} ${FUNC_CXX_SOURCES})
 
 
-# Main executable
-add_executable(PaxDino)
+# Main executable. On Android it's libmain.so instead, which SDLActivity loads
+# and whose main() it calls.
+if (ANDROID)
+    add_library(PaxDino SHARED)
+    set_target_properties(PaxDino PROPERTIES OUTPUT_NAME main)
+else()
+    add_executable(PaxDino)
+endif()
 
 # The commit built, for netplay's check that both players run the same build
 # (src/main/main.cpp): the last one that changed the code, so commits to the
@@ -152,6 +163,12 @@ if (NOT TRW_BUILD_ID)
     set(TRW_BUILD_ID "unknown")
 endif()
 target_compile_definitions(PaxDino PRIVATE TRW_BUILD_ID="${TRW_BUILD_ID}")
+# Configured again after a commit, pull or checkout (git appends to
+# .git/logs/HEAD), so a build without a fresh configure, as Gradle's for the
+# APK, doesn't keep the last commit's id and miss the PC builds.
+if (EXISTS "${CMAKE_SOURCE_DIR}/.git/logs/HEAD")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/.git/logs/HEAD")
+endif()
 
 # The frontend (src/main), the game-specific fixes (src/game) and the
 # recompiled RSP audio microcode (rsp/, generated from the ROM).
@@ -307,6 +324,19 @@ if (CMAKE_SYSTEM_NAME MATCHES "Linux")
     target_link_libraries(PaxDino PRIVATE "-latomic -static-libstdc++" ${CMAKE_DL_LIBS} Threads::Threads)
 endif()
 
+if (ANDROID)
+    target_link_libraries(PaxDino PRIVATE SDL2::SDL2 Freetype::Freetype android log ${CMAKE_DL_LIBS})
+    target_sources(PaxDino PRIVATE ${CMAKE_SOURCE_DIR}/src/android/android_startup.cpp ${CMAKE_SOURCE_DIR}/src/android/touch_controls.cpp ${CMAKE_SOURCE_DIR}/src/android/perf.cpp ${CMAKE_SOURCE_DIR}/src/android/loading_screen.cpp ${CMAKE_SOURCE_DIR}/src/android/android_gpu.cpp ${CMAKE_SOURCE_DIR}/src/android/gpu_driver/gpu_driver.c)
+    # Custom Vulkan drivers (src/android/android_gpu.cpp). The hooks are loaded by libadrenotools from
+    # the APK's native library folder; Gradle packages them (android/app/build.gradle.kts).
+    target_link_libraries(PaxDino PRIVATE adrenotools)
+    add_dependencies(PaxDino hook_impl main_hook)
+    target_include_directories(PaxDino PRIVATE ${CMAKE_SOURCE_DIR}/src/android ${SDL2_INCLUDE_DIRS})
+    # rt64 links SDL2 everywhere except Android, and recompui / recompinput
+    # only add the SDL include folders on Windows, macOS and Linux.
+    target_link_libraries(rt64 SDL2::SDL2)
+endif()
+
 # DXC (the shader compiler), as RT64's own CMake script sets it up.
 set (DXC_COMMON_OPTS "-I${PROJECT_SOURCE_DIR}/src")
 set (DXC_DXIL_OPTS "-Wno-ignored-attributes")
@@ -318,20 +348,26 @@ set (DXC_GS_OPTS "${DXC_COMMON_OPTS}" "-E" "GSMain" "-T gs_6_0")
 set (DXC_RT_OPTS "${DXC_COMMON_OPTS}" "-D" "RT_SHADER" "-T" "lib_6_3" "-fspv-target-env=vulkan1.1spirv1.4" "-fspv-extension=SPV_KHR_ray_tracing" "-fspv-extension=SPV_EXT_descriptor_indexing")
 
 if (${WIN32})
-    set (DXC "${TRW_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxc.exe")
     add_compile_definitions(NOMINMAX)
+endif()
+# DXC runs on the build machine, so it's picked by the host, not the target
+# (they differ when cross-compiling for Android).
+if (CMAKE_HOST_WIN32)
+    set (DXC "${TRW_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxc.exe")
+elseif (CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
+    set (DXC "LD_LIBRARY_PATH=${TRW_LIB_DIR}/rt64/src/contrib/dxc/lib/x64" "${TRW_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxc-linux")
 else()
-        if(CMAKE_SIZEOF_VOID_P EQUAL 8 AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|amd64|AMD64")
-            set (DXC "LD_LIBRARY_PATH=${TRW_LIB_DIR}/rt64/src/contrib/dxc/lib/x64" "${TRW_LIB_DIR}/rt64/src/contrib/dxc/bin/x64/dxc-linux")
-        else()
-            set (DXC "LD_LIBRARY_PATH=${TRW_LIB_DIR}/rt64/src/contrib/dxc/lib/arm64" "${TRW_LIB_DIR}/rt64/src/contrib/dxc/bin/arm64/dxc-linux")
-        endif()
+    set (DXC "LD_LIBRARY_PATH=${TRW_LIB_DIR}/rt64/src/contrib/dxc/lib/arm64" "${TRW_LIB_DIR}/rt64/src/contrib/dxc/bin/arm64/dxc-linux")
 endif()
 
 set(RECOMP_FRONTEND_N64MODERNRUNTIME_PATH ${TRW_LIB_DIR}/N64ModernRuntime)
 set(RECOMP_FRONTEND_RT64_PATH ${TRW_LIB_DIR}/rt64)
 
 add_subdirectory(${TRW_LIB_DIR}/RecompFrontend ${CMAKE_BINARY_DIR}/RecompFrontend)
+if (ANDROID)
+    target_include_directories(recompui PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_include_directories(recompinput PRIVATE ${SDL2_INCLUDE_DIRS})
+endif()
 
 # RmlUi uses uint32_t and friends without including <cstdint>, which clang with a
 # current libstdc++ rejects: include it from here (/FI for clang-cl).
@@ -373,7 +409,12 @@ target_link_libraries(PaxDino PRIVATE
 # RSPRecomp (aspMain.us.toml), like RecompiledFuncs/, so it's gitignored and
 # only built when the ROM is present.
 set(TRW_ROM_PATH "${CMAKE_SOURCE_DIR}/turokrw.us.z64")
-if (EXISTS "${TRW_ROM_PATH}")
+if (CMAKE_CROSSCOMPILING)
+    # Made by a desktop build (cmake/CrossCompile.cmake checks it's there) and
+    # already in SOURCES: RSPRecomp would be built for the target, so it isn't
+    # regenerated here.
+    target_compile_definitions(PaxDino PRIVATE TRW_HAS_RSP_AUDIO)
+elseif (EXISTS "${TRW_ROM_PATH}")
     list(REMOVE_ITEM SOURCES ${CMAKE_SOURCE_DIR}/rsp/aspMain.cpp)
     add_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/rsp/aspMain.cpp
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_SOURCE_DIR}/rsp

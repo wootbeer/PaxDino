@@ -13,3 +13,21 @@ CMakeUserPresets.json
 __pycache__/
 crash_log.txt
 crash_rdram.bin
+trw_log.txt
+hang_log.txt
+*.pdb
+*.apk
+*.aab
+.vscode/
+.idea/
+# Android (android/README.md): Gradle and Android Studio output, local settings and keys
+android/.gradle/
+android/.idea/
+android/.kotlin/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+android/keystore.properties
+*.jks
+*.keystore

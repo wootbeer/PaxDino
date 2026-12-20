@@ -1,0 +1,79 @@
+# Signs a release's Android APK with the release key (see docs/RELEASING.md).
+# PaxDino can't be built here (the build needs your own ROM), so the APK is
+# built elsewhere, unsigned, and attached to a draft release as
+# PaxDino-<version>-android-unsigned.apk. This signs it with the key in the
+# repository's secrets, attaches it as PaxDino-<version>-android.apk and
+# takes the unsigned one off. It runs when the version's tag is pushed (make
+# the draft release first), or from the Actions tab with the tag.
+name: Sign Android APK
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release's tag, as v0.1.11"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: The unsigned APK
+        id: find
+        run: |
+          if ! gh release download "$TAG" --pattern '*-android-unsigned.apk' --dir "$RUNNER_TEMP/in"; then
+            echo "::notice::No release for $TAG with an *-android-unsigned.apk: nothing to sign"
+            exit 0
+          fi
+          ls "$RUNNER_TEMP"/in/*-android-unsigned.apk | wc -l | grep -qx 1 || { echo "::error::Expected one *-android-unsigned.apk on $TAG"; exit 1; }
+          echo "found=1" >> "$GITHUB_OUTPUT"
+
+      - name: Release signing key
+        if: steps.find.outputs.found == '1'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PAXDINO_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The PAXDINO_KEYSTORE_BASE64 secret is missing: a release must be signed with the release key"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Sign
+        if: steps.find.outputs.found == '1'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.PAXDINO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PAXDINO_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.PAXDINO_KEY_PASSWORD }}
+        run: |
+          TOOLS="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          IN=$(ls "$RUNNER_TEMP"/in/*-android-unsigned.apk)
+          OUT="$RUNNER_TEMP/$(basename "$IN" | sed 's/-android-unsigned\.apk$/-android.apk/')"
+          # Native libraries stay aligned to 16 KB pages.
+          if "$TOOLS/zipalign" -c -P 16 4 "$IN" >/dev/null; then
+            cp "$IN" "$RUNNER_TEMP/aligned.apk"
+          else
+            "$TOOLS/zipalign" -P 16 -f 4 "$IN" "$RUNNER_TEMP/aligned.apk"
+          fi
+          "$TOOLS/apksigner" sign --ks "$RUNNER_TEMP/release.jks" \
+            --ks-pass env:KEYSTORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
+            --out "$OUT" "$RUNNER_TEMP/aligned.apk"
+          "$TOOLS/apksigner" verify --print-certs "$OUT" | grep -i "certificate DN"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          echo "IN_NAME=$(basename "$IN")" >> "$GITHUB_ENV"
+
+      - name: Attach the signed APK
+        if: steps.find.outputs.found == '1'
+        run: |
+          gh release upload "$TAG" "$OUT" --clobber
+          gh release delete-asset "$TAG" "$IN_NAME" --yes
+          rm -f "$RUNNER_TEMP/release.jks"

@@ -13,12 +13,24 @@
 #include "ultramodern/ultramodern.hpp"
 #include "trw_crosshair.h"
 #include "trw_music.h"
+#if defined(__ANDROID__)
+#include "trw_android.h"
+#endif
 
 namespace {
     const std::string enhancements_id = "enhancements";
     const std::string unlocks_id = "unlocks";
     const std::string cheats_id = "cheats";
     const std::string sound_id = "sound"; // recompui::config::sound::id
+#if defined(__ANDROID__)
+    const std::string touch_id = "touch";
+    enum class TouchShow : uint32_t { Auto, On, Off };
+    const std::vector<recomp::config::ConfigOptionEnumOption> touch_show_options = {
+        {TouchShow::Auto, "Auto", "Auto"},
+        {TouchShow::On, "On", "On"},
+        {TouchShow::Off, "Off", "Off"},
+    };
+#endif
 
     bool tabs_added = false;
 
@@ -162,6 +174,10 @@ void trw::config::add_graphics_options(recomp::config::Config& graphics) {
                 recompui::config::get_graphics_config().update_option_value("no_menu_scanlines", true);
             }
         });
+
+#if defined(__ANDROID__)
+    trw::android::add_gpu_driver_option(graphics);
+#endif
 }
 
 void trw::config::add_extra_tabs() {
@@ -178,6 +194,12 @@ void trw::config::add_extra_tabs() {
         false
     );
 
+#if defined(__ANDROID__)
+    // Hidden on Android: no file manager can put music in the app's storage.
+    const bool no_custom_music = true;
+#else
+    const bool no_custom_music = false;
+#endif
     sound.add_bool_option(
         "custom_music",
         "Custom Music",
@@ -185,11 +207,15 @@ void trw::config::add_extra_tabs() {
         "<b>Music</b> folder."
         "<br/><br/>"
         "Turning this on or off takes effect from the next song.",
-        false
+        false,
+        no_custom_music
     );
 
     // A button under Custom Music opening its folder (RecompFrontend patch 0006).
+#if !defined(__ANDROID__)
+    // No file manager can reach the app's storage on Android.
     recompui::config::add_option_button("custom_music", "Open Music Folder", [] { trw::music::open_folder(); });
+#endif
 
     sound.add_bool_option(
         "custom_music_keep_song",
@@ -197,14 +223,16 @@ void trw::config::add_extra_tabs() {
         "With Custom Music on, one file plays straight through menus, levels and matches until it ends, "
         "then the next one starts. Off: each new song the game starts gets a new file (within a match "
         "the file plays on until the match is over).",
-        false
+        false,
+        no_custom_music
     );
 
     sound.add_number_option(
         "custom_music_volume",
         "Custom Music Volume",
         "",
-        0, 100, 1, 0, true, 60
+        0, 100, 1, 0, true, 60,
+        no_custom_music
     );
 
     // Keep Song and the volume only matter with Custom Music on.
@@ -228,6 +256,42 @@ void trw::config::add_extra_tabs() {
 
     std::vector<recomp::config::ConfigValueVariant> reverb_off = { false };
     sound.add_option_disable_dependency("weapon_reverb_amount", "weapon_reverb", reverb_off);
+
+#if defined(__ANDROID__)
+    // The on-screen touch controls (src/android/touch_controls.cpp).
+    recomp::config::Config& touch = recompui::config::create_config_tab("Touch", touch_id, false);
+    touch.add_enum_option(
+        "touch_show",
+        "On-screen Controls",
+        "<recomp-color primary>Auto</recomp-color> hides them while a controller is connected.",
+        touch_show_options,
+        TouchShow::Auto
+    );
+    touch.add_number_option(
+        "touch_look_speed",
+        "Look Speed",
+        "How far the view turns for a drag on the right side of the screen.",
+        0, 100, 1, 0, true, 50
+    );
+    touch.add_number_option(
+        "touch_size",
+        "Button Size",
+        "",
+        60, 160, 5, 0, true, 100
+    );
+    touch.add_number_option(
+        "touch_opacity",
+        "Button Opacity",
+        "",
+        10, 100, 5, 0, true, 50
+    );
+    touch.add_bool_option(
+        "touch_chat_button",
+        "Chat Button",
+        "The CHAT button in netplay, in the top right corner. A controller's Chat button (Controls tab) opens the chat either way.",
+        true
+    );
+#endif
 
     recomp::config::Config& enhancements = recompui::config::create_config_tab("Enhancements", enhancements_id, false);
     enhancements.add_bool_option(
@@ -404,6 +468,11 @@ bool trw::config::get_option(Option option) {
         }
         return (shared->options >> static_cast<int>(option)) & 1;
     }
+#if defined(__ANDROID__)
+    if (option == Option::CustomMusic || option == Option::KeepSong) {
+        return false; // hidden on Android (add_extra_tabs)
+    }
+#endif
     const OptionRef& ref = option_refs[static_cast<int>(option)];
     // Looked up by id on each read (see game_config.cpp).
     return std::get<bool>(recompui::config::get_config(*ref.tab).get_option_value(ref.id));
@@ -516,3 +585,19 @@ trw::config::CrosshairSettings trw::config::get_crosshair() {
 extern "C" int trw_option(int option) {
     return trw::config::get_option(static_cast<trw::config::Option>(option)) ? 1 : 0;
 }
+
+#if defined(__ANDROID__)
+trw::config::TouchSettings trw::config::get_touch_settings() {
+    TouchSettings settings;
+    if (!tabs_added) {
+        return settings;
+    }
+    const recomp::config::Config& touch = recompui::config::get_config(touch_id);
+    settings.show = (int)std::get<uint32_t>(touch.get_option_value("touch_show"));
+    settings.size = static_cast<float>(std::get<double>(touch.get_option_value("touch_size")) / 100.0);
+    settings.opacity = static_cast<float>(std::get<double>(touch.get_option_value("touch_opacity")) / 100.0);
+    settings.look_speed = static_cast<float>(std::get<double>(touch.get_option_value("touch_look_speed")));
+    settings.chat_button = std::get<bool>(touch.get_option_value("touch_chat_button"));
+    return settings;
+}
+#endif

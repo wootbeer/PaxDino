@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Normalize a BattleTanx: Global Assault N64 ROM dump to big-endian .z64,
+Normalize a Turok: Rage Wars N64 ROM dump to big-endian .z64,
 and print its header fields as a sanity check against a known-good USA dump.
 
 Usage:
-    python3 normalize_rom.py "BattleTanx - Global Assault (USA).n64" battletanx_ga_usa.z64
+    python3 normalize_rom.py "Turok - Rage Wars (USA).n64" turokrw.us.z64
 
 N64 ROM dumps circulate in three byte orders depending on the dumping
 hardware/software used:
@@ -58,7 +58,7 @@ def print_header(data: bytes) -> None:
     print(f"CRC1 / CRC2   : {crc1:#010x} / {crc2:#010x}")
     print()
     print("Cross-check game code + CRCs against a known-good No-Intro/Redump")
-    print("entry for 'BattleTanx - Global Assault (USA)' before trusting this")
+    print("entry for 'Turok - Rage Wars (USA)' before trusting this")
     print("dump as the basis for symbol work.")
 
 

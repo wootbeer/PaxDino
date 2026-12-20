@@ -5,6 +5,218 @@ PROGRESS.md has the short version.
 
 # Log
 
+## 2026-12-19, round 211: netplay on Android (with PCs)
+
+Lockstep needs a phone (arm64) and a PC (x86-64) to compute the game the
+same. Checked:
+- Recompiled code: only exact IEEE operations (+ - * / sqrt) and TRUNC_W
+  (1160 uses; no CVT, round, ceil or floor). Out-of-range and NaN
+  conversions differ by CPU: already made x86's on arm64 (N64Recomp 0003).
+  No FMA fusing (-ffp-contract=off on Android; x86 builds have none). No
+  flush-to-zero set anywhere.
+- The look: the sender computes each turn and sends it as floats in the
+  read's extras; receivers only add and clamp. Fine.
+- The stick: ultramodern's convert_to_n64_range used atan2f/cosf/sinf/sin,
+  whose last bit differs between C libraries, on every PC. N64ModernRuntime
+  0007: the same from x / r, y / r and the folded angle's sine and cosine
+  (min and max of |x|, |y| over r); identical to the old one at all 641601
+  points of a grid on x86.
+- Field of View (a shared setting): tan/atan of the projection angle into
+  game memory. src/game/extras.cpp: tan by its series, atan halved twice
+  then its series; within 1e-15 of libm, the angles as before to 7 digits.
+- Packets: fixed-width fields only.
+Desktop netplay over localhost with --field-of-view 100 and the sync test:
+735 frames the same.
+Android: Netplay on the launcher; INTERNET permission; HTTPS through
+PaxDinoActivity.httpGet (HttpURLConnection, http/https only, no redirects,
+64 KB at most; the update check works on Android now too). Touch in netplay:
+add_touch_input and the touch look for this device's port (touch_port);
+the drag taken at the read with the mouse's (take_read_extras) in the
+deterministic mode. Chat: ChatButtonView (CHAT in the top right corner,
+above the frag count, or below the menus' R, while the chat can open, shown
+with a controller too; Touch tab Chat Button, touch_chat_button), the line opens with SDL's text
+input (the on-screen keyboard) and closing it hides it; the box at the top
+on Android, 6 lines while typing; OPEN_CHAT defaults to the left stick
+click on controllers on Android (profiles with none get it once,
+chat_pad_android_v1). Text boxes: RecompFrontend 0029 turns text input on
+while one is focused. The keyboard doesn't resize the window
+(adjustNothing), the decor gets no system bar or keyboard insets
+(keepGameFullScreen: the game never shrinks above the navigation bar the
+keyboard brings), and the bars are hidden again once it closes. The log has
+"[TRW] screen: game WxH" at each size change.
+No focus highlight (the thin green box Android 8+ draws around the focused
+view after controller or key input): off on every view, and on views that
+get focus later (SDL's text field). The log has "[TRW] chat: can open here
+(screen)" as the screen changes in netplay, and "[TRW] chat button: shown/
+hidden (why)" on Android.
+Chat opens from the start of a netplay session: the boot screens and the
+title count as the game's menus (Where::Menus, Enter not Chat), not only
+the menus past the title and matches.
+The menu's Netplay tab has a Chat card (ChatPanel in online_menu.cpp): all
+the lines kept (200), refreshed on its Update while shown, and a TextInput
+with Send; Enter there sends (chat::handle_event takes it while the panel's
+line has the focus). The box over the game shows nothing while the menu is
+up. On Android the Chat card is first, its line above the lines (the
+keyboard covers the lower half). Holding T no longer types its repeats.
+Not tried yet: a phone and a PC together (the desync log says "the games
+differ at controller read sweep" if they part). A phone put in the
+background mid-game stops sending input; the others wait, then drop it.
+
+## 2026-12-19, round 210: release prep (0.1.11), Android gap check
+
+Read through the Android code (src/android, the Java side, the shared code
+it touches, all behind __ANDROID__). Fixed: gpu_driver_open didn't close
+a library without vkGetInstanceProcAddr; TouchControlsView redrew the
+overlay over the game 10 times a second while shown even when nothing
+changed (now only on a change; touches redraw on their own). Not done: no
+way to remove an installed GPU driver yet (clearing the app's data does).
+4:3 menus on Android: checked on desktop with a stand-in Touch tab and
+Android's width rule (2080) at 1440x1080: all nine tabs and the buttons
+fit with room to spare. The rule is proportional, so narrower screens
+(Retroid Pocket Classic, 1240x1080) lay out the same, smaller.
+Version 0.1.11: main.cpp, packaging scripts, BUILDING.md, Android
+versionName (versionCode stays 1, the first release APK). README and
+CHANGELOG mention Android (mods not listed as missing: the Mods tab and
+Install Mods are there, untested).
+
+## 2026-12-18, round 209: Android: look spring, music options, bloom
+
+From testing on a Retroid Pocket 6 (OLED):
+- Look Spring Override off by default on Android (mostly controller and
+  touch), in both presets too; earlier test builds' configs get it turned
+  off once (marker android_look_spring_v1).
+- Custom Music, Keep Song and Custom Music Volume hidden on Android (nothing
+  can put files in the app's storage), and read as off there.
+- Bloom too strong on the OLED (Low washed over things, High changed the
+  look of whole levels, greens most): rt64 0023 makes Android's Low 0.25 and
+  High 0.5 (PC keeps 0.6 and 1.2).
+- Still far too strong at 0.25 and 0.5: now 0.1 and 0.2. Nothing else
+  differs from PC in how the glow is made (same passes, sizes, formats);
+  likely the OLED's true blacks, which the glow lifts.
+
+## 2026-12-18, round 208: Android: Turnip on a device
+
+User's log (Retroid Pocket 6, Adreno 740): "PurpleVK-public" (a Turnip
+build) loaded, steady 60 fps in matches; the system driver also held 60 most
+of the time but had stretches near 40 fps. Two problems: (1) rt64 0021 turned
+off Render to RAM because the driver version (0x6800063, Mesa's numbering:
+26.0.99) is under 0x80212000; Qualcomm's own drivers number from 0x80000000,
+so the check now only looks at those. (2) One Turnip zip didn't install (no
+meta.json and more than one .so): GpuDriverInstaller now takes the .so
+named vulkan when only one is. Seen once, not reproduced: orange diamonds on
+bullet hits against a wall with the custom driver. Possibly (1) (the game
+didn't get its frames back in memory), possibly the driver: watch for it.
+
+## 2026-12-17, round 207: Android: custom GPU drivers (Turnip)
+
+Graphics tab on Android: GPU Driver (Phone's own, or a driver installed in
+gpu_drivers/NAME/, saved by folder name) and Install Driver. The button opens
+the file picker; PaxDinoActivity.installGpuDriver hands the copy to
+GpuDriverInstaller (taken from Orta Recomp, which is also ours), which takes a
+driver zip with meta.json (libraryName) or a lone .so and writes library.txt.
+The option list is made once per run, so a new driver is noted in
+gpu_drivers/pending.txt and picked at the next start.
+src/android/android_gpu.cpp, called in main after the config is loaded and
+before recomp::start: opens the driver with libadrenotools (pinned commit,
+FetchContent in cmake/Android.cmake; its hooks libhook_impl.so and
+libmain_hook.so go in the APK uncompressed so it can load them from the
+library folder) and gives its vkGetInstanceProcAddr to plume, which loads
+Vulkan with volkInitializeCustom instead of volkInitialize (plume 0014).
+plume makes the Android surface itself, so nothing else needs the driver.
+Crash guard: gpu_drivers/trying exists from opening the driver until the
+ubershader's pipelines are made or a game frame is shown (a minute at most);
+if it's there at the next start, the phone's own driver is picked again and a
+message says so.
+Built: Android (APK has both hooks) and desktop. Not tried on a device yet.
+
+## 2026-12-17, round 206: Android: stutter, loading screen, scroll bars, 4:3
+
+User's first log (Retroid Pocket 6, Adreno 740): plays but choppy. RT64's
+timings in a match: GPU 20-35 ms a frame, 50-88 ms between presents. Cause:
+the first launch applies the Modern preset (presets.cpp), which on PC means
+4x downsampling on 2x (drawn at 8x), MSAA 4x and Display refresh (120 Hz
+there), over the lighter Android defaults. On Android the presets now keep
+downsampling off, MSAA none and the game's rate (Modern keeps 2x, Expand,
+bloom, scanlines in the menus); devices that already ran the old preset get
+it applied again once (marker android_preset_v1 in the config folder).
+Also from warecomp: src/android/perf.cpp (ADPF performance hints for the
+threads a frame needs, the fast cores where hints aren't supported, and the
+frame rate and busiest threads in the log every 10 s), called from
+camera_begin each match frame.
+Loading screen: the wait after Start Game is the ubershader's pipelines
+(compiled on threads from the renderer's setup; the first frame waits for
+them) and the game's boot. rt64 0022 counts them (UberPipelinesReady/Total)
+and the game frames presented; src/android/loading_screen.cpp tells
+LoadingView.java: "Preparing graphics (n of 8)" with a bar, then "Starting
+the game", until the first picture, logged as "[TRW] start: ...".
+Scroll bars: 12dp at 1080 is under a millimetre on a phone; RecompFrontend
+0027 makes them 44dp on Android.
+4:3: the UI scaled by height only, so at 1440x1080 the settings' tabs ran
+together (16:10 already touched). RecompFrontend 0028: the scale is also at
+most width/1920 (2080 on Android, which has the Touch tab), checked on the
+desktop build at 1440x1080 (tabs spaced as at 16:9) and 1920x1080 (as
+before).
+"Failed to update conf option: 'menu_cursor'" etc. in the log: the General
+page has no elements for options shown on the Controls tab; harmless.
+
+## 2026-12-17, round 205: Android touch controls
+
+Written for this game (the other ports' touch code isn't used). Java
+TouchControlsView over SDL's surface, polling the game 10 times a second
+for the layout (src/android/touch_controls.cpp: Hidden while the game
+isn't reading port 1 or game input is off, Menus, Match when the screen is
+Game and the match is live) and the Touch tab's options. In a match: a
+floating move stick on the left 40% (8 ways onto the C buttons, as WASD),
+a look drag anywhere else (and from FIRE), FIRE Z, JUMP R, ALT B, L, the
+weapon arrows (the mouse wheel's steps), START, MENU (F1). On the team
+select the stick points and FIRE is A, as the mouse does it. In the menus:
+a fixed stick (the N64 stick), A, B, C-up, L, Z, R, START, MENU; a touch on
+no button falls through to SDL as a mouse click (menu cursor, title).
+The look drag: dp to radians (0.0055 rad/dp at Look Speed 50, same curve
+as Mouse Sensitivity), applied at camera_begin to the mouse's look player;
+on Android port 1 counts as "relative" in a match so mouse_look sets that
+player and Look Spring Override covers it. Auto hides the overlay while a
+gamepad or joystick is connected (InputManager listener).
+Builds (Android and desktop); not tried on a device.
+
+## 2026-12-17, round 204: Android build, first pass
+
+Started from the owner's other Android ports (warecomp's newest, with its
+Mali, Adreno and Samsung fixes; same submodule commits). 33 library patches
+added after PaxDino's own: N64Recomp 0003, plume 0002-0013, rt64 0008-0021,
+RecompFrontend 0021-0026. They all apply on top of ours; warecomp's plume
+0006 lost its `#include <atomic>` hunk (our plume 0001 has it) and the
+graphics defaults patch was redone for our RecompFrontend.
+Native: libmain.so (PaxDino as a shared library), cmake/Android.cmake,
+cmake/CrossCompile.cmake (file_to_c from the desktop build,
+RecompiledFuncs/ and rsp/aspMain.cpp not regenerated), src/android/
+(startup, logcat tag PaxDino, file picker). crash_handler walks the stack
+with _Unwind_Backtrace; restart.cpp has no posix_spawn there and just
+closes. Hidden on Android: Netplay, Add to Steam, Open Music Folder. The
+update check fails quietly (no curl).
+The NDK's -Werror=format-security caught net_log/log_unhandled passing fmt
+with no arguments: fputs then.
+Java: SDLActivity plus PaxDinoActivity (file picker, crash log share), no
+touch overlay yet. Gradle assembleDebug builds PaxDino-0.1.10-android-debug.apk
+here (libmain.so 16 MB). The desktop Linux build still builds and reaches
+the launcher. Not run on a device yet.
+
+## 2026-12-16, round 203: Invert Look Up/Down (issue 16)
+
+Issue 16 (0.1.9, Flydigi Vader 5): the stick's up looks down and only the
+mouse had an invert. The game has it that way (stick_look: "Stick up (+y)
+looks down"). New option invert_look (on by default, the game's way), per
+player like Look Spring Override (_p2.._p4 hidden without Local
+Multiplayer), on the Controls tab. Off: stick_look flips y, only when the
+stick turns and looks (a live match, not paused, the wheel or the team
+select), so the menus keep the stick as is. Covers the Up and Down keys too
+(they're the same N64 stick).
+Netplay: stick_look runs on this PC's read (stick_look_read) before
+netplay::exchange; the others' reads come back as sent and aren't run
+through it again, so each player's own setting can't make the games differ.
+In netplay the local player uses player 1's option, whatever port it has.
+Not tested in a match here (no stick input headless); the launcher runs.
+
 ## 2026-12-11, round 202: the launcher freeze, found
 
 hang_log.txt from the user (about 1 start in 5, dragging the ROM on): the
