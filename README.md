@@ -2,8 +2,8 @@
 
 You will need the game file from a licensed copy in order to play it.
 
-A native PC port of Turok: Rage Wars, made by statically recompiling the N64
-game with [N64Recomp](https://github.com/N64Recomp/N64Recomp) and running it
+A native PC and Android port of Turok: Rage Wars, made by statically
+recompiling the N64 game with [N64Recomp](https://github.com/N64Recomp/N64Recomp) and running it
 on [N64ModernRuntime](https://github.com/N64Recomp/N64ModernRuntime) with
 [RT64](https://github.com/rt64/rt64) for rendering. 
 
@@ -14,6 +14,8 @@ By [wootbeer](https://github.com/wootbeer).
 
 ## Features
 - Runs natively on Windows. Linux, Steam Deck and Android builds are experimental.
+- Android: touch controls or a controller, custom GPU drivers (Turnip) on
+  Snapdragon, and settings sized for phones and 4:3 handhelds.
 - Widescreen. 
 - High resolutions and framerates.
 - Bloom, anti-aliasing, and more.
@@ -23,6 +25,7 @@ By [wootbeer](https://github.com/wootbeer).
   keyboard.
 - Online netplay, 2 to 4 players, each on their own PC or phone with their own view:
   join codes, public games and chat. Everyone needs the same PaxDino build.
+- Crossplay: PC and Android play together in the same netplay match.
 - Earn medals in bot matches.
 - Co-op Frag Tag trial bug fixed (needs the 1.0 USA ROM).
 - Classic and Modern settings presets.
@@ -33,7 +36,8 @@ By [wootbeer](https://github.com/wootbeer).
 - Add to Steam from the launcher, with artwork.
 - Restart button in the menu, for settings that apply at the next start (PC;
   on Android close the app and open it again).
-- Command line options (see below).
+- Invert Look Up/Down per player.
+- Command line options (see below, PC).
 - Custom crosshairs.
 - And much, much more.
 
@@ -66,7 +70,8 @@ instead, or add one to switch to the game's folder.
 - `--help` lists them all.
 
 ## Netplay
-Everyone needs the same PaxDino version and their own game file.
+Everyone needs the same PaxDino version and their own game file. PCs and
+phones play together: a match can mix Windows, Linux, Steam Deck and Android.
 
 **Host**
 1. Pick **Netplay** on the launcher and set **Your name**.
@@ -82,9 +87,12 @@ Everyone needs the same PaxDino version and their own game file.
 
 **Playing**
 - The host runs the menus. Everyone picks their own character and loadout.
-- Chat: **T** in the menus, **T** or **Enter** in a match.
-- **F2** shows the players and their ping, the whole chat with a line to
-  send from, and **Leave Game**.
+- Chat: **T** in the menus, **T** or **Enter** in a match. On Android, tap
+  **CHAT** in the top right corner (or click the left stick on a
+  controller) and type with the phone's keyboard.
+- **F2** (on Android, **MENU** then the **Netplay** tab) shows the players
+  and their ping, the whole chat with a line to send from, and **Leave
+  Game**.
 - If the host leaves, you can keep playing and use the menus yourself.
 
 **If you can't connect**
@@ -136,7 +144,13 @@ settings, F2 opens the Cheats tab.
 | Esc | pause | back |
 
 Controllers: left stick moves, right stick aims, right trigger fires, left
-trigger jumps.
+trigger jumps. Invert Look Up/Down is on the Controls tab.
+
+Android: touch controls show when no controller is connected. In a match the
+left side moves, a drag on the right side aims, and the buttons fire, jump
+and switch weapons; in the menus, tap what you want. **MENU** opens the
+settings, and the **Touch** tab sets look speed, button size and opacity.
+The phone's Back button pauses or goes back.
 
 ## Building
 See [BUILDING.md](BUILDING.md).
@@ -154,6 +168,7 @@ Else:
 - If the game crashes, attach `crash_log.txt` from the game's folder. If it
   freezes on Windows, wait 15 seconds before closing it and attach
   `hang_log.txt`. `trw_log.txt` helps either way.
+- On Android, long-press the app icon, pick **Share log** and attach that.
 
 ## Changes
 See [CHANGELOG.md](CHANGELOG.md).
@@ -169,6 +184,8 @@ See [CHANGELOG.md](CHANGELOG.md).
 - [dr_mp3, dr_flac and dr_wav](https://github.com/mackron/dr_libs) by David
   Reid and [stb_vorbis](https://github.com/nothings/stb) by Sean Barrett (both
   public domain), the custom music decoders
+- [libadrenotools](https://github.com/bylaws/libadrenotools) by bylaws, which
+  loads custom GPU drivers on Android
 - [SDL](https://www.libsdl.org), [RmlUi](https://github.com/mikke89/RmlUi)
   and [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB)
 - PromptFont by Yukari "Shinmera" Hafner, available at
