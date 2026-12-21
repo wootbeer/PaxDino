@@ -180,6 +180,8 @@ namespace {
     std::atomic<bool> holding_screen{ false }; // waiting for another player's input
     uint32_t game_version = 0; // a hash of the version string
     std::string version_label;  // "0.1.7 (1a2b3c4)", told to a player on another one
+    std::string base_version;   // "0.1.7 1a2b3c4d5e6f" (main.cpp)
+    std::string rom_tag;        // "" for the US ROM, "PAL" for the PAL one
     std::string version_note;   // the host: someone on another version tried to join
     bool reported_version = false;
     int local = 0;
@@ -229,7 +231,9 @@ namespace {
     std::shared_ptr<Getting> getting;
     bool host_public = false;      // the host: listed for anyone (the service's /list)
     std::string host_name;         // its lobby's name there
-    std::shared_ptr<Asking> listing; // the public games being asked for
+    // The public games being asked for: this ROM's build, then the other
+    // ROM's (the service lists a build's alone), shown marked USA or PAL.
+    std::shared_ptr<Asking> listing, listing_other;
     std::vector<trw::netplay::PublicGame> public_list;
     trw::netplay::ListState list_state = trw::netplay::ListState::Idle;
     std::string code;              // the host's, once got
@@ -581,6 +585,13 @@ namespace {
 
     // What a joiner is told when the host is on another version.
     std::string version_clash_text(const std::string& host_label) {
+        // The same PaxDino with the other ROM (US or PAL).
+        bool host_pal = host_label.size() > 4 && host_label.compare(host_label.size() - 4, 4, " PAL") == 0;
+        bool here_pal = !rom_tag.empty();
+        if (host_pal != here_pal) {
+            return std::string("The host plays the ") + (host_pal ? "PAL" : "USA") + " ROM and you have the " +
+                (here_pal ? "PAL" : "USA") + " one loaded. Everyone needs the same ROM: load it with Change ROM, or start with --rom.";
+        }
         return "The host has PaxDino " + host_label + "; you have " + version_label + ". Everyone needs the same one: "
             "whoever has the older one can get the latest at github.com/wootbeer/PaxDino/releases.";
     }
@@ -1721,19 +1732,46 @@ namespace {
     }
 }
 
+namespace {
+    // The version players must share: the build, and which ROM it runs.
+    uint32_t version_for(const std::string& tag) {
+        std::string v = base_version;
+        if (!tag.empty()) {
+            v += " " + tag;
+        }
+        uint32_t h = 0;
+        for (char c : v) {
+            h = (h ^ (uint8_t)c) * 16777619u;
+        }
+        return h;
+    }
+
+    void apply_version() {
+        game_version = version_for(rom_tag);
+        // "0.1.7 1a2b3c4d5e6f" -> "0.1.7 (1a2b3c4)"; just "0.1.7" with no commit.
+        size_t space = base_version.find(' ');
+        std::string build = space == std::string::npos ? "" : base_version.substr(space + 1, 7);
+        std::string label = space == std::string::npos ? base_version : base_version.substr(0, space);
+        if (!build.empty() && build != "unknown") {
+            label += " (" + build + ")";
+        }
+        if (!rom_tag.empty()) {
+            label += " " + rom_tag;
+        }
+        version_label = clean_label(label.c_str(), label.size());
+    }
+}
+
+void trw::netplay::set_rom(const char* tag) {
+    rom_tag = tag;
+    if (!base_version.empty()) {
+        apply_version();
+    }
+}
+
 void trw::netplay::start(const char* version) {
-    for (const char* c = version; *c != '\0'; c++) {
-        game_version = (game_version ^ (uint8_t)*c) * 16777619u;
-    }
-    // "0.1.7 1a2b3c4d5e6f" -> "0.1.7 (1a2b3c4)"; just "0.1.7" with no commit.
-    std::string v = version;
-    size_t space = v.find(' ');
-    std::string build = space == std::string::npos ? "" : v.substr(space + 1, 7);
-    std::string label = space == std::string::npos ? v : v.substr(0, space);
-    if (!build.empty() && build != "unknown") {
-        label += " (" + build + ")";
-    }
-    version_label = clean_label(label.c_str(), label.size());
+    base_version = version;
+    apply_version();
     check();
     if (lobby == Lobby::Waiting && local == 0 && env_players != 0) {
         // PAXDINO_NETPLAY's host: its game starts once everyone is in.
@@ -1848,27 +1886,32 @@ void trw::netplay::set_public(bool listed, const std::string& name) {
 }
 
 void trw::netplay::refresh_public_games() {
-    if (matchmaker().empty() || listing != nullptr) {
+    if (matchmaker().empty() || listing != nullptr || listing_other != nullptr) {
         return;
     }
+    char other[16];
+    std::snprintf(other, sizeof(other), "%08x", version_for(rom_tag.empty() ? "PAL" : ""));
     listing = ask(matchmaker() + "/list?v=" + version_text());
+    listing_other = ask(matchmaker() + "/list?v=" + other);
     list_state = ListState::Loading;
 }
 
 // The service's list: "CODE<tab>PLAYERS<tab>NAME" a line each. Taken as text
 // to show and a code to join, nothing more: names to name_char's.
 trw::netplay::ListState trw::netplay::public_games(std::vector<PublicGame>& games) {
-    if (listing != nullptr) {
-        std::unique_lock lock{ listing->mutex };
-        if (listing->done) {
-            bool ok = listing->ok;
-            std::string body = listing->body;
-            lock.unlock();
-            listing = nullptr;
-            public_list.clear();
-            list_state = ok ? ListState::Done : ListState::Failed;
+    auto finished = [](const std::shared_ptr<Asking>& job) {
+        std::lock_guard lock{ job->mutex };
+        return job->done;
+    };
+    if (listing != nullptr && listing_other != nullptr && finished(listing) && finished(listing_other)) {
+        bool pal_here = !rom_tag.empty();
+        public_list.clear();
+        list_state = listing->ok || listing_other->ok ? ListState::Done : ListState::Failed;
+        // This ROM's games first.
+        for (const auto& [job, pal] : { std::pair{ listing, pal_here }, std::pair{ listing_other, !pal_here } }) {
+            std::string body = job->ok ? job->body : "";
             size_t start = 0;
-            while (ok && start < body.size() && public_list.size() < 20) {
+            while (start < body.size() && public_list.size() < 20) {
                 size_t end = body.find('\n', start);
                 std::string line = body.substr(start, end == std::string::npos ? std::string::npos : end - start);
                 start = end == std::string::npos ? body.size() : end + 1;
@@ -1884,11 +1927,14 @@ trw::netplay::ListState trw::netplay::public_games(std::vector<PublicGame>& game
                         game.name.push_back(c);
                     }
                 }
+                game.pal = pal;
+                game.same_rom = pal == pal_here;
                 if (looks_like_code(game.code) && game.players >= 1 && game.players < kMaxPlayers) {
                     public_list.push_back(game);
                 }
             }
         }
+        listing = listing_other = nullptr;
     }
     games = public_list;
     return list_state;

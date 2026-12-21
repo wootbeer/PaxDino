@@ -70,6 +70,7 @@ namespace {
 #include "recomp.h"
 #include "librecomp/sections.h"
 #include "trw_restart.h"
+#include "trw_game_version.h"
 
 // Set by the runtime's ultramodern::quit() (librecomp/src/recomp.cpp) as soon as quitting starts.
 extern std::atomic_bool exited;
@@ -243,7 +244,7 @@ namespace {
     // +0x16E0, the controller port at +0x5D4): a corrupted link shows here.
     void report_players(FILE* out) {
         uint32_t player = 0;
-        if (!guest_word(0x8013EF84, &player)) {
+        if (!guest_word(trw::data_addr(0x8013EF84u), &player)) {
             return;
         }
         fprintf(out, "Players:");
@@ -716,6 +717,10 @@ void trw_crash_handler_thread_start() {
 }
 
 void trw_install_crash_handler(const SectionTableEntry* sections, size_t num_sections) {
+    // Called again with the PAL ROM's tables when that game starts: those
+    // replace the US ones, and the handlers are already in place.
+    static bool installed = false;
+    game_funcs.clear();
     for (size_t s = 0; s < num_sections; s++) {
         for (size_t i = 0; i < sections[s].num_funcs; i++) {
             const FuncEntry& f = sections[s].funcs[i];
@@ -723,6 +728,10 @@ void trw_install_crash_handler(const SectionTableEntry* sections, size_t num_sec
         }
     }
     std::sort(game_funcs.begin(), game_funcs.end(), [](const GameFunc& a, const GameFunc& b) { return a.host < b.host; });
+    if (installed) {
+        return;
+    }
+    installed = true;
 
     if (const char* appimage = std::getenv("APPIMAGE")) {
         std::string dir = appimage;

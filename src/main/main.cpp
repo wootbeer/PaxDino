@@ -73,6 +73,7 @@ extern char** environ;
 #include "trw_portable.h"
 #include "trw_command_line.h"
 #include "trw_restart.h"
+#include "trw_game_version.h"
 #include "trw_android.h"
 #include "trw_steam.h"
 #include "trw_crosshair.h"
@@ -99,6 +100,25 @@ namespace trw {
 // indirect calls (function pointers/jump tables) fail with "Failed to find
 // function at 0x..." -- see that file's own comment for the full story.
 void register_trw_overlays();
+#ifdef TRW_HAS_PAL
+// The PAL ROM's (register_overlays_pal.cpp, RecompiledFuncsPal; docs/PAL.md).
+void register_trw_overlays_pal();
+extern "C" void recomp_entrypoint_pal(uint8_t* rdram, recomp_context* ctx);
+#endif
+
+// Each game's before_init_callback: the ROM's version and function tables.
+static void before_init_us() {
+    fprintf(stderr, "[TRW] running the USA ROM\n");
+    trw::set_game_version(trw::GameVersion::US);
+    register_trw_overlays();
+}
+#ifdef TRW_HAS_PAL
+static void before_init_pal() {
+    fprintf(stderr, "[TRW] running the PAL ROM\n");
+    trw::set_game_version(trw::GameVersion::PAL);
+    register_trw_overlays_pal();
+}
+#endif
 
 namespace trw {
     void apply_theme(); // theme.cpp
@@ -106,7 +126,7 @@ namespace trw {
 
 static const std::string program_name = "PaxDino: Rage Wars Recomp";
 static const std::u8string program_id = u8"trwrecomp";
-static const std::string version_string = "0.1.11";
+static const std::string version_string = "0.1.12";
 
 template <typename... Ts>
 [[noreturn]] static void exit_error(const char* fmt, Ts... args) {
@@ -781,8 +801,85 @@ std::vector<recomp::GameEntry> supported_games = {
         .entrypoint = recomp_entrypoint,
         .thread_create_callback = trw::on_thread_create,
         .on_init_callback = trw::init_tlb_views,
+        .before_init_callback = before_init_us,
     },
+#ifdef TRW_HAS_PAL
+    {
+        // The PAL ROM (Europe: English, French, Italian; NRWX, z64 SHA-1
+        // 0b54615930a55675955eef8d8a22f1dfc34d2b44). docs/PAL.md.
+        .rom_hash = 0x3f955580c1b74099ULL,
+        .internal_name = "Turok: Rage Wars",
+        .display_name = "Turok: Rage Wars (PAL)",
+        .game_id = u8"trw.n64.pal",
+        // No mods: they're made against the US ROM's code.
+        .mod_game_id = "",
+        .save_type = recomp::SaveType::AllowAll,
+        .thumbnail_bytes = {},
+        .is_enabled = true,
+        .decompression_routine = nullptr,
+        .has_compressed_code = false,
+        .entrypoint_address = (gpr)(int32_t)0x80000400u,
+        .entrypoint = recomp_entrypoint_pal,
+        .thread_create_callback = trw::on_thread_create,
+        .on_init_callback = trw::init_tlb_views,
+        .before_init_callback = before_init_pal,
+    },
+#endif
 };
+
+// --- Which ROM -----------------------------------------------------------------
+// The launcher starts one game: the one whose ROM was loaded last
+// (rom_choice.txt in the data folder holds its game id), else the one there is
+// a ROM for, else the US one.
+static std::filesystem::path rom_choice_path() {
+    return recompui::file::get_app_folder_path() / "rom_choice.txt";
+}
+
+// Whether the game's ROM is kept in the data folder (Load ROM put it there
+// checked). recomp::is_rom_valid says the same, but only once the runtime has
+// started; netplay's version is set before that.
+static bool rom_stored(const recomp::GameEntry& game) {
+    std::error_code ec;
+    return std::filesystem::exists(recompui::file::get_app_folder_path() / game.stored_filename(), ec);
+}
+
+static const recomp::GameEntry& active_game() {
+    std::ifstream in(rom_choice_path());
+    std::string chosen;
+    std::getline(in, chosen);
+    for (const auto& game : supported_games) {
+        if (std::string(game.game_id.begin(), game.game_id.end()) == chosen && rom_stored(game)) {
+            return game;
+        }
+    }
+    for (const auto& game : supported_games) {
+        if (rom_stored(game)) {
+            return game;
+        }
+    }
+    return supported_games[0];
+}
+
+// Load ROM and --rom: the file against each game; the first that takes it
+// becomes the one the launcher starts.
+static recomp::RomValidationError select_any_rom(const std::filesystem::path& path, std::u8string& game_id, std::string& mod_game_id) {
+    recomp::RomValidationError first = recomp::RomValidationError::OtherError;
+    for (size_t i = 0; i < supported_games.size(); i++) {
+        recomp::RomValidationError e = recomp::select_rom(path, supported_games[i].game_id);
+        if (e == recomp::RomValidationError::Good) {
+            game_id = supported_games[i].game_id;
+            mod_game_id = supported_games[i].mod_game_id;
+            std::ofstream(rom_choice_path()) << std::string(game_id.begin(), game_id.end()) << "\n";
+            trw::netplay::set_rom(i == 0 ? "" : "PAL");
+            return e;
+        }
+        // The US entry's answer (another version, another game) is the one to give.
+        if (i == 0) {
+            first = e;
+        }
+    }
+    return first;
+}
 
 // std::terminate (any uncaught C++ exception, on any thread -- recomp::start
 // spawns several) leads straight into ucrtbase's fail-fast abort path, which
@@ -908,7 +1005,8 @@ namespace {
             trw::online_menu::use_session_menu();
         }
         trw::crosshair::queue_previews(); // the Crosshair option's pictures
-        const recomp::GameEntry& game = supported_games[0];
+        const recomp::GameEntry& game = active_game();
+        recompui::set_rom_selector(select_any_rom);
         recompui::GameOptionsMenu* options = menu->init_game_options_menu(
             game.game_id, game.mod_game_id, game.display_name, game.thumbnail_bytes, recompui::GameOptionsMenuLayout::Center);
         // Lower than the frontend's 25% from the bottom, clear of the logo,
@@ -926,10 +1024,12 @@ namespace {
             option->set_padding_bottom(11.0f);
         };
         slim(options->add_start_game_or_load_rom_option());
+        // The US or the PAL ROM (the one loaded last is the one that starts).
+        slim(options->add_option("Change ROM", [options] { options->change_rom(); }));
         // On Android too: the game computes the same on a phone as on a PC
         // (lib-patches/N64Recomp/0003 and N64ModernRuntime/0007, the field of
         // view in src/game/extras.cpp).
-        slim(options->add_option("Netplay", [] { trw::online_menu::open(supported_games[0].game_id); }));
+        slim(options->add_option("Netplay", [] { trw::online_menu::open(active_game().game_id); }));
         slim(options->add_settings_option());
         trw::presets::add_launcher_option(options);
 #if !defined(__ANDROID__)
@@ -960,21 +1060,21 @@ namespace {
             open_netplay_at_start = false;
             const trw::cli::Options& cli = trw::cli::options();
             if (!cli.join.empty()) {
-                trw::online_menu::open_and_join(supported_games[0].game_id, cli.join);
+                trw::online_menu::open_and_join(active_game().game_id, cli.join);
             }
             else if (cli.host) {
-                trw::online_menu::open_and_host(supported_games[0].game_id);
+                trw::online_menu::open_and_host(active_game().game_id);
             }
             else {
-                trw::online_menu::open(supported_games[0].game_id);
+                trw::online_menu::open(active_game().game_id);
             }
         }
         // --boot: the game at once (the launcher only shows for a frame).
         static bool booted = false;
         if (!booted && trw::cli::options().boot) {
             booted = true;
-            if (recomp::is_rom_valid(supported_games[0].game_id)) {
-                recomp::start_game(supported_games[0].game_id, {});
+            if (recomp::is_rom_valid(active_game().game_id)) {
+                recomp::start_game(active_game().game_id, {});
                 recompui::hide_all_contexts();
             }
             else {
@@ -984,10 +1084,10 @@ namespace {
         // PAXDINO_AUTOSTART (for testing): Start Game by itself, a second
         // after the launcher is up.
         static int frames_up = 0;
-        if (frames_up >= 0 && std::getenv("PAXDINO_AUTOSTART") != nullptr && recomp::is_rom_valid(supported_games[0].game_id) &&
+        if (frames_up >= 0 && std::getenv("PAXDINO_AUTOSTART") != nullptr && recomp::is_rom_valid(active_game().game_id) &&
             ++frames_up > 60) {
             frames_up = -1;
-            recomp::start_game(supported_games[0].game_id, {});
+            recomp::start_game(active_game().game_id, {});
             recompui::hide_all_contexts();
         }
         // Local Multiplayer: last launch's players, once their controllers
@@ -1164,12 +1264,14 @@ int main(int argc, char** argv) {
         if (rom_path.is_relative() && !started_in.empty()) {
             rom_path = started_in / rom_path;
         }
-        switch (recomp::select_rom(rom_path, supported_games[0].game_id)) {
+        std::u8string rom_game_id;
+        std::string rom_mod_game_id;
+        switch (select_any_rom(rom_path, rom_game_id, rom_mod_game_id)) {
             case recomp::RomValidationError::Good: break;
             case recomp::RomValidationError::FailedToOpen: problem = "it can't be opened"; break;
             case recomp::RomValidationError::NotARom: problem = "it isn't an N64 ROM"; break;
             case recomp::RomValidationError::IncorrectRom: problem = "it's a different game"; break;
-            case recomp::RomValidationError::IncorrectVersion: problem = "it's another version (PaxDino needs Turok: Rage Wars USA)"; break;
+            case recomp::RomValidationError::IncorrectVersion: problem = "it's a version PaxDino doesn't run (it runs the USA ROM and the PAL En,Fr,It one)"; break;
             default: problem = "it isn't the right ROM"; break;
         }
         if (problem != nullptr) {
@@ -1293,6 +1395,7 @@ int main(int argc, char** argv) {
 #endif
     // The commit too: two test builds of one version mustn't play together.
     trw::update::set_current(version_string);
+    trw::netplay::set_rom(active_game().game_id == supported_games[0].game_id ? "" : "PAL");
     trw::netplay::start((version_string + " " + TRW_BUILD_ID).c_str());
 
     recomp::start({

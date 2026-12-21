@@ -4,7 +4,7 @@
 // entry point sets TLB entry 31 so that 0x00200000-0x003FFFFF maps onto
 // physical 0-2 MB, and all of its code is linked there (the first MB of ROM
 // becomes 0x00200400-0x002FFFFF). A second block of code and read-only data,
-// ROM 0x164000-0x1B5A50, is linked at 0x00400000 and mapped with TLB entry 0:
+// ROM 0x164000-0x1B5A50 (PAL: 0xF0000-0x142D20), is linked at 0x00400000 and mapped with TLB entry 0:
 // with the Expansion Pak the game loads it all and maps it as one 1 MB page;
 // on a 4 MB console its own TLB-miss handler pages it in 4 KB at a time.
 // Data is reached through kseg0 as usual.
@@ -55,6 +55,7 @@
 #include "librecomp/helpers.hpp"
 #include "recomp.h"
 #include "trw_controls.h"
+#include "trw_game_version.h"
 
 extern "C" void trw_crash_note_rdram(uint8_t* rdram); // src/main/crash_handler.cpp
 
@@ -75,6 +76,11 @@ namespace {
         { 0x00200000, 0x200000, 0x001000, 0x00200400, 0x100000, "main code (TLB entry 31)" },
         // TLB entry 0: the second code block.
         { 0x00400000, 0x100000, 0x164000, 0x00400000, 0x051A50, "second code block (TLB entry 0)" },
+    };
+    // The PAL ROM's (docs/PAL.md): the first MB the same, the second block elsewhere.
+    constexpr TlbView pal_views[] = {
+        { 0x00200000, 0x200000, 0x001000, 0x00200400, 0x100000, "main code (TLB entry 31)" },
+        { 0x00400000, 0x100000, 0x0F0000, 0x00400000, 0x052D20, "second code block (TLB entry 0)" },
     };
 
     // Offset of a 32-bit guest address from rdram, as the generated code computes it.
@@ -114,7 +120,7 @@ namespace trw {
         set_fpu_mode(ctx);
         trw::controls::rdram = rdram;
         trw_crash_note_rdram(rdram);
-        for (const TlbView& view : views) {
+        for (const TlbView& view : trw::is_pal() ? pal_views : views) {
             if (!make_accessible(rdram, view.vaddr, view.size)) {
                 fprintf(stderr, "Couldn't set up the %s view at 0x%08X\n", view.what, view.vaddr);
                 continue;

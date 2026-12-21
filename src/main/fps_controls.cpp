@@ -54,6 +54,7 @@
 #include "trw_config.h"
 #include "trw_menu_cursor.h"
 #include "ultramodern/ultramodern.hpp"
+#include "trw_game_version.h"
 
 uint8_t* trw::controls::rdram = nullptr;
 
@@ -109,7 +110,7 @@ namespace {
     // their angles, in radians: yaw in the character object at +0x6C, pitch
     // in the head rotation offset at +0x724. Addresses in
     // docs/RAM_NOTES.md.
-    constexpr uint32_t player_pointer_addr = 0x8013EF84;
+    const trw::GameAddr<uint32_t> player_pointer_addr{ 0x8013EF84 };
     constexpr uint32_t player_next_offset = 0x16E0;
     constexpr uint32_t player_port_offset = 0x5D4;
     constexpr uint32_t player_yaw_offset = 0x6C;
@@ -182,7 +183,7 @@ namespace {
     bool hold_off_a[4] = {};
 
     void release_a_after_pause(int port, uint16_t* buttons) {
-        bool paused = *guest_word(0x801407D4) != 0;
+        bool paused = *guest_word(TRW_DATA(0x801407D4)) != 0;
         if (was_paused[port] && !paused) {
             hold_off_a[port] = true;
         }
@@ -203,7 +204,7 @@ namespace {
     // there corrupted the loading level (a rare hang right before the
     // fly-through, more likely with the mouse or keys in use).
     bool match_live() {
-        uint32_t mode = *guest_word(0x801407B8);
+        uint32_t mode = *guest_word(TRW_DATA(0x801407B8));
         return !(mode <= 4 || mode == 8 || mode == 20) && trw_match_hud_drawn();
     }
 
@@ -214,7 +215,7 @@ namespace {
             }
             return;
         }
-        bool paused = *guest_word(0x801407D4) != 0;
+        bool paused = *guest_word(TRW_DATA(0x801407D4)) != 0;
         for (int port = 0; port < 4; port++) {
             // Held on past the pause while the A that closed it is down: the
             // game resumes and reads it as "next weapon" in the same frame.
@@ -315,7 +316,7 @@ namespace {
     // turned by each frame's time in camera_begin.
     float stick_rate_yaw[4] = {}, stick_rate_pitch[4] = {};
     // The display list buffers the game builds frames in, by turns.
-    constexpr uint32_t dl_head_addr = 0x8010A574;
+    const trw::GameAddr<uint32_t> dl_head_addr{ 0x8010A574 };
     constexpr uint32_t dl_buffer_a = 0x806D2000;
     constexpr uint32_t dl_buffer_b = 0x806E9000;
     constexpr uint32_t dl_buffer_size = 0x17000;
@@ -653,10 +654,10 @@ namespace {
     bool boot_skipped = false; // by this controller read (recorded with it)
 
     void skip_boot_screen_now() {
-        if (trw::controls::rdram == nullptr || *guest_word(0x801407B8) != 1) {
+        if (trw::controls::rdram == nullptr || *guest_word(TRW_DATA(0x801407B8)) != 1) {
             return;
         }
-        *guest_word(0x800CD68C) = 0;
+        *guest_word(TRW_DATA(0x800CD68C)) = 0;
     }
 
     // In the runtime's deterministic mode the skip goes with the read and is
@@ -681,9 +682,9 @@ namespace {
         if (trw::controls::rdram == nullptr) {
             return Screen::Menu;
         }
-        uint32_t mode = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + 0x1407B8);
-        uint32_t paused = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + 0x1407D4);
-        uint32_t vi_width = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + 0x14B510);
+        uint32_t mode = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + (TRW_DATA(0x801407B8) - 0x80000000u));
+        uint32_t paused = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + (TRW_DATA(0x801407D4) - 0x80000000u));
+        uint32_t vi_width = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + (TRW_DATA(0x8014B510) - 0x80000000u));
         if (mode <= 4) {
             return Screen::Boot;
         }
@@ -716,9 +717,9 @@ namespace {
         if (trw::controls::rdram == nullptr) {
             return true;
         }
-        uint32_t mode = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + 0x1407B8);
+        uint32_t mode = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + (TRW_DATA(0x801407B8) - 0x80000000u));
         // The match paused (its pause list and the options opened from it).
-        uint32_t paused = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + 0x1407D4);
+        uint32_t paused = *reinterpret_cast<const uint32_t*>(trw::controls::rdram + (TRW_DATA(0x801407D4) - 0x80000000u));
         return mode <= 4 || mode == 8 || mode == 20 || paused != 0;
     }
 
@@ -1160,11 +1161,11 @@ static bool get_input_for_port(int player_index, uint16_t* buttons, float* x, fl
 // character select, 8 loadout select, 0x14 level select, 0x15 the match's
 // options, 0x19 the Rumble Pak notice.
 static int32_t front_end_screen() {
-    int32_t screen = (int32_t)*guest_word(0x80144E18);
+    int32_t screen = (int32_t)*guest_word(TRW_DATA(0x80144E18));
     if (screen >= 0) {
         return screen;
     }
-    uint32_t stack = *guest_word(0x80144E00);
+    uint32_t stack = *guest_word(TRW_DATA(0x80144E00));
     if (!valid_object(stack)) {
         return -1;
     }
@@ -1186,9 +1187,9 @@ static void stand_in_for_host(trw::inputrec::PortRead (&reads)[4]) {
     if (trw::controls::rdram == nullptr || !trw::netplay::host_gone() || local <= 0 || local >= 4) {
         return;
     }
-    uint32_t mode = *guest_word(0x801407B8);
+    uint32_t mode = *guest_word(TRW_DATA(0x801407B8));
     bool front_end = mode <= 4 || mode == 8 || mode == 20;
-    bool paused = *guest_word(0x801407D4) != 0;
+    bool paused = *guest_word(TRW_DATA(0x801407D4)) != 0;
     if (front_end || paused) {
         reads[0] = reads[local];
         return;
@@ -1209,9 +1210,9 @@ static void host_drives_menus(trw::inputrec::PortRead& read) {
         return;
     }
     constexpr int32_t kCharacterSelect = 7, kLoadoutSelect = 8;
-    uint32_t mode = *guest_word(0x801407B8);
+    uint32_t mode = *guest_word(TRW_DATA(0x801407B8));
     bool front_end = mode <= 4 || mode == 8 || mode == 20;
-    bool paused = *guest_word(0x801407D4) != 0;
+    bool paused = *guest_word(TRW_DATA(0x801407D4)) != 0;
     int32_t screen = front_end ? front_end_screen() : -1;
     bool own_screen = front_end && (screen == kCharacterSelect || screen == kLoadoutSelect);
     if ((front_end && !own_screen) || (!front_end && paused)) {
@@ -1232,7 +1233,7 @@ static void host_drives_menus(trw::inputrec::PortRead& read) {
 // game's state, so both PCs press the same.
 static void answer_pak_prompt(trw::inputrec::PortRead& read) {
     static uint32_t sweeps_on_prompt = 0;
-    if (trw::controls::rdram == nullptr || *guest_word(0x801407B8) != 0 || front_end_screen() != 0x1D) {
+    if (trw::controls::rdram == nullptr || *guest_word(TRW_DATA(0x801407B8)) != 0 || front_end_screen() != 0x1D) {
         sweeps_on_prompt = 0;
         return;
     }
@@ -1257,7 +1258,7 @@ static void answer_pak_prompt(trw::inputrec::PortRead& read) {
 // the count and its digit are set to the session's players and A is pressed,
 // from the game's state, so both PCs do the same.
 static uint32_t player_count_text() {
-    uint32_t stack = *guest_word(0x80144E00);
+    uint32_t stack = *guest_word(TRW_DATA(0x80144E00));
     if (!valid_object(stack)) {
         return 0;
     }
@@ -1734,7 +1735,10 @@ static void load_profiles(trw::inputrec::PortRead (&reads)[4]) {
 // Netplay tab and the chat. The player's +0x5E0 is the character's number in
 // the game's table of their names (17 pointers at 0x800D1FB4: TUROK, MANTID
 // DRONE, ..., ADON = 5, ...). Kept from the last match while in the menus.
+// The PAL ROM has each name in English, French and Italian (3 pointers each,
+// English first, at 0x800DD34C).
 constexpr uint32_t kCharacterNames = 0x800D1FB4;
+constexpr uint32_t kPalCharacterNames = 0x800DD34C;
 constexpr uint32_t kCharacterCount = 17;
 std::mutex character_mutex;
 std::string character_names[4];
@@ -1784,7 +1788,7 @@ static void note_characters() {
             continue;
         }
         uint32_t character = *guest_word(player + 0x5E0);
-        uint32_t name = character < kCharacterCount ? *guest_word(kCharacterNames + 4 * character) : 0;
+        uint32_t name = character < kCharacterCount ? *guest_word(trw::is_pal() ? kPalCharacterNames + 12 * character : kCharacterNames + 4 * character) : 0;
         if (!valid_object(name)) {
             continue;
         }
@@ -1804,7 +1808,7 @@ std::string trw::controls::character_name(int port) {
 
 static void keep_horizontal_layout() {
     if (trw::controls::rdram != nullptr) {
-        *guest_word(0x80140224) &= ~0xFFu;
+        *guest_word(TRW_DATA(0x80140224)) &= ~0xFFu;
     }
 }
 
@@ -1862,7 +1866,7 @@ static void stick_look(int port, float& x, float& y, uint32_t& flags, float& yaw
         return;
     }
     uint32_t player = match_live() ? player_on_port(port) : 0;
-    bool active = player != 0 && *guest_word(0x801407D4) == 0 && *guest_word(player + 0x11B4) == 0 &&
+    bool active = player != 0 && *guest_word(TRW_DATA(0x801407D4)) == 0 && *guest_word(player + 0x11B4) == 0 &&
         *guest_word(player + wheel_offset) == 0;
     // The pitch kept as the stick leaves it all through the match (paused or
     // in the wheel too, or the game's easing would take it back).
@@ -2107,7 +2111,7 @@ namespace {
             if (ms > 24.0) {
                 frame_log.late++;
                 std::fprintf(frame_log.file, "%10.1f  game frame %6.1f ms  retraces %u\n",
-                    ms_between(frame_log.start, now), ms, *guest_word(0x801408A8));
+                    ms_between(frame_log.start, now), ms, *guest_word(TRW_DATA(0x801408A8)));
             }
         }
         frame_log.have_camera = true;

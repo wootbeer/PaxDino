@@ -62,6 +62,18 @@ Not tried yet: a phone and a PC together (the desync log says "the games
 differ at controller read sweep" if they part). A phone put in the
 background mid-game stops sending input; the others wait, then drop it.
 
+## 2026-12-21, release prep (0.1.12): PAL
+
+Gap check of the PAL work against the rest: saves are kept per ROM (game
+id), Change ROM moves netplay's version and the mods id with it, PAL dumps
+load byte-swapped too, packaging stops without RecompiledFuncsPal. Added:
+which ROM in the log ("running the PAL ROM") and on the Netplay screen,
+the wrong-version messages name the ROMs PaxDino runs, README lists both
+ROMs (the US byte-swapped hash was labelled .n64; it's the .v64 one).
+PAL netplay (PC host, Android joiner) tested by the user: clean.
+Version 0.1.12: main.cpp, packaging scripts, BUILDING.md, Android
+versionName 0.1.12, versionCode 2.
+
 ## 2026-12-19, round 210: release prep (0.1.11), Android gap check
 
 Read through the Android code (src/android, the Java side, the shared code

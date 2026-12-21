@@ -141,6 +141,23 @@ endif()
 
 target_sources(RecompiledFuncs PRIVATE ${FUNC_C_SOURCES} ${FUNC_CXX_SOURCES})
 
+# RecompiledFuncsPal - the PAL ROM's (docs/PAL.md), from turokrw.pal.toml, if
+# it was generated. Its function names end in _pal; its entrypoint is renamed
+# here, and its lookup.cpp (unused) would clash with the US one.
+file(GLOB PAL_FUNC_C_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/RecompiledFuncsPal/*.c)
+if (PAL_FUNC_C_SOURCES AND EXISTS ${CMAKE_SOURCE_DIR}/RecompiledFuncsPal/recomp_overlays.inl)
+    set(TRW_HAS_PAL ON)
+    add_library(RecompiledFuncsPal STATIC ${PAL_FUNC_C_SOURCES})
+    get_target_property(_trw_opts RecompiledFuncs COMPILE_OPTIONS)
+    get_target_property(_trw_incs RecompiledFuncs INCLUDE_DIRECTORIES)
+    target_compile_options(RecompiledFuncsPal PRIVATE ${_trw_opts})
+    target_include_directories(RecompiledFuncsPal PRIVATE ${_trw_incs})
+    target_compile_definitions(RecompiledFuncsPal PRIVATE recomp_entrypoint=recomp_entrypoint_pal)
+    message(STATUS "Building the PAL ROM's recompiled code too.")
+else()
+    set(TRW_HAS_PAL OFF)
+endif()
+
 
 # Main executable. On Android it's libmain.so instead, which SDLActivity loads
 # and whose main() it calls.
@@ -156,7 +173,7 @@ endif()
 # docs alone don't keep players apart. Read at configure time; the package
 # scripts configure each time.
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" log -1 --format=%h --abbrev=12 HEAD -- src include lib lib-patches patches third_party assets cmake CMakeLists.txt turokrw.us.toml aspMain.us.toml syms TurokRWSyms
+    COMMAND "${GIT_EXECUTABLE}" log -1 --format=%h --abbrev=12 HEAD -- src include lib lib-patches patches third_party assets cmake CMakeLists.txt turokrw.us.toml turokrw.pal.toml aspMain.us.toml syms TurokRWSyms
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     OUTPUT_VARIABLE TRW_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 if (NOT TRW_BUILD_ID)
@@ -182,6 +199,9 @@ file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
 # which a fresh clone doesn't have yet.
 if (EXISTS ${CMAKE_SOURCE_DIR}/RecompiledFuncs/recomp_overlays.inl)
     target_compile_definitions(PaxDino PRIVATE TRW_HAS_RECOMPILED_FUNCS)
+endif()
+if (TRW_HAS_PAL)
+    target_compile_definitions(PaxDino PRIVATE TRW_HAS_PAL)
 endif()
 
 target_include_directories(PaxDino PRIVATE
@@ -395,6 +415,7 @@ endif()
 target_link_libraries(PaxDino PRIVATE
     ${TRW_LINK_GROUP_START}
     RecompiledFuncs
+    $<$<BOOL:${TRW_HAS_PAL}>:RecompiledFuncsPal>
     recompui
     recompinput
     librecomp

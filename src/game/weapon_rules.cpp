@@ -34,13 +34,14 @@
 
 #include "recomp.h"
 #include "trw_config.h"
+#include "trw_game_version.h"
 
 extern "C" int trw_player_live(uint8_t* rdram, uint32_t player); // src/game/extras.cpp
 
 namespace {
     using trw::config::WeaponRule;
 
-    constexpr int32_t kPlayerPointer = (int32_t)0x8013EF84;
+    const trw::GameAddr<int32_t> kPlayerPointer{ (int32_t)0x8013EF84 };
     constexpr uint32_t kPlayerStride = 0x16E8;
     constexpr int kPlayers = 8;
     constexpr uint32_t kPlayerActive = 0x5D0;
@@ -48,8 +49,8 @@ namespace {
     constexpr uint32_t kLoadout = 0x602;
     constexpr int kWheelSlots = 8;
 
-    constexpr int32_t kTrialType = (int32_t)0x80140215; // byte: 0 multiplayer
-    constexpr int32_t kGameMode = (int32_t)0x801407B8;  // 8 the front end, 0-4 boot
+    const trw::GameAddr<int32_t> kTrialType{ (int32_t)0x80140215 }; // byte: 0 multiplayer
+    const trw::GameAddr<int32_t> kGameMode{ (int32_t)0x801407B8 };  // 8 the front end, 0-4 boot
     constexpr uint32_t kFrontEnd = 8;
 
     // Weapon ids.
@@ -61,7 +62,7 @@ namespace {
     };
 
     // Pickup types in the level's object list.
-    constexpr int32_t kWorld = (int32_t)0x80119DC8;
+    const trw::GameAddr<int32_t> kWorld{ (int32_t)0x80119DC8 };
     constexpr uint32_t kWorldTypes = 0x94;
     constexpr uint16_t kAmmoEnergy = 0xBC4;   // and 0xBC5
     constexpr uint16_t kAmmoBullet = 0xBC6;   // and 0xBC7

@@ -1,0 +1,110 @@
+PaxDino: Load ROM that takes any of the project's ROMs.
+
+PaxDino runs the US and the PAL ROM (two GameEntry): recompui::set_rom_selector checks a picked
+file against both, and the launcher's menu then starts the game that took it. change_rom()
+loads one again once there is one (the menu only offers Start Game then).
+
+diff --git a/recompui/src/base/ui_launcher.cpp b/recompui/src/base/ui_launcher.cpp
+index 6de7a94..9f0f933 100644
+--- a/recompui/src/base/ui_launcher.cpp
++++ b/recompui/src/base/ui_launcher.cpp
+@@ -407,10 +407,28 @@ namespace recompui {
+         }
+     }
+ 
++    static RomSelector rom_selector;
++
++    void set_rom_selector(RomSelector selector) {
++        rom_selector = std::move(selector);
++    }
++
+     void GameOptionsMenu::select_rom(std::function<void(bool)> callback) {
+         recompui::file::open_file_dialog([this, callback](bool success, const std::filesystem::path& path) {
+             if (success) {
+-                recomp::RomValidationError rom_error = recomp::select_rom(path, this->game_id);
++                recomp::RomValidationError rom_error;
++                if (rom_selector) {
++                    std::u8string id = this->game_id;
++                    std::string mod_id = this->mod_game_id;
++                    rom_error = rom_selector(path, id, mod_id);
++                    if (rom_error == recomp::RomValidationError::Good) {
++                        this->game_id = id;
++                        this->mod_game_id = mod_id;
++                    }
++                }
++                else {
++                    rom_error = recomp::select_rom(path, this->game_id);
++                }
+                 switch (rom_error) {
+                     case recomp::RomValidationError::Good:
+                         callback(true);
+@@ -428,7 +446,8 @@ namespace recompui {
+                         recompui::message_box("This game isn't supported yet.");
+                         break;
+                     case recomp::RomValidationError::IncorrectVersion:
+-                        recompui::message_box(
++                        recompui::message_box(rom_selector ?
++                                "This ROM is the correct game, but a version PaxDino doesn't run.\nIt runs the USA ROM and the PAL (En,Fr,It) one." :
+                                 "This ROM is the correct game, but the wrong version.\nThis project requires the NTSC-U N64 version of the game.");
+                         break;
+                     case recomp::RomValidationError::OtherError:
+@@ -440,6 +459,22 @@ namespace recompui {
+         });
+     }
+ 
++    void GameOptionsMenu::change_rom() {
++        select_rom([this](bool success) {
++            if (success) {
++                this->rom_valid = true;
++                if (this->start_game_option != nullptr) {
++                    recompui::ContextId ui_context = recompui::get_launcher_context_id();
++                    bool opened = ui_context.open_if_not_already();
++                    this->start_game_option->set_title("Start Game");
++                    if (opened) {
++                        ui_context.close();
++                    }
++                }
++            }
++        });
++    }
++
+     GameOption *GameOptionsMenu::add_option(const std::string& title, std::function<void()> callback) {
+         auto context = get_current_context();
+         auto option = context.create_element<GameOption>(this, title, callback, layout);
+diff --git a/recompui/src/base/ui_launcher.h b/recompui/src/base/ui_launcher.h
+index eb8833e..39f3888 100644
+--- a/recompui/src/base/ui_launcher.h
++++ b/recompui/src/base/ui_launcher.h
+@@ -8,9 +8,22 @@
+ #include "base/ui_launcher_common.h"
+ #include "elements/ui_svg.h"
+ 
++#include <filesystem>
++#include <functional>
++
++namespace recomp {
++    enum class RomValidationError; // librecomp/game.hpp (not included: it brings in the RSP code)
++}
++
+ namespace recompui {
+     class GameOption;
+ 
++    // PaxDino: Load ROM for a project with more than one ROM. Checks the file
++    // against each of its games and, when one takes it, names that game: the
++    // menu then starts that one.
++    using RomSelector = std::function<recomp::RomValidationError(const std::filesystem::path& path, std::u8string& game_id, std::string& mod_game_id)>;
++    void set_rom_selector(RomSelector selector);
++
+     class GameOptionsMenu : public Element {
+     private:
+         void select_rom(std::function<void(bool)> callback);
+@@ -37,6 +50,9 @@ namespace recompui {
+         GameOption *add_exit_option(const std::string& title = "Exit");
+ 
+         GameOption *get_start_game_option() { return start_game_option; }
++        // PaxDino: Load ROM again (with set_rom_selector, maybe the other game's).
++        void change_rom();
++        const std::u8string& get_game_id() const { return game_id; }
+     
+         void add_default_options() {
+             add_start_game_or_load_rom_option();

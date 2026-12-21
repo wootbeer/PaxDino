@@ -16,6 +16,8 @@
 
 #include "recomp.h"
 #include "ultramodern/ultramodern.hpp"
+#include "trw_game_version.h"
+#include <iterator>
 
 namespace {
     constexpr uint32_t kRdramSize = 0x800000;
@@ -49,8 +51,23 @@ namespace {
         0x80105718, 0x801195B0, 0x801197E0, 0x801409F8,
     };
 
+    // Where they are in the running ROM (the PAL one has them elsewhere),
+    // worked out once: the hash looks at every word.
+    uint32_t thread_contexts[std::size(kThreadContexts)];
+    int thread_contexts_version = -1;
+
+    void update_thread_contexts() {
+        int v = (int)trw::game_version();
+        if (v != thread_contexts_version) {
+            for (size_t i = 0; i < std::size(kThreadContexts); i++) {
+                thread_contexts[i] = TRW_DATA(kThreadContexts[i]);
+            }
+            thread_contexts_version = v;
+        }
+    }
+
     bool is_thread_context(uint32_t addr) {
-        for (uint32_t context : kThreadContexts) {
+        for (uint32_t context : thread_contexts) {
             if (addr == context) {
                 return true;
             }
@@ -79,6 +96,7 @@ namespace {
     }
 
     uint64_t hash_chunk(const uint8_t* p, uint32_t base) {
+        update_thread_contexts();
         const uint64_t* w = reinterpret_cast<const uint64_t*>(p);
         uint64_t h = 0x9E3779B97F4A7C15ull;
         if (is_skipped(base) && is_skipped(base + kChunkSize - 1)) {
@@ -116,7 +134,7 @@ extern "C" uint32_t trw_sync_place(void) {
         return 0;
     }
     auto word = [](uint32_t addr) { return *reinterpret_cast<const uint32_t*>(trw_sync_rdram + (addr - 0x80000000u)); };
-    return (word(0x801407B8) & 0xFF) | ((word(0x8014BD9C) & 0xFF) << 8);
+    return (word(TRW_DATA(0x801407B8)) & 0xFF) | ((word(TRW_DATA(0x8014BD9C)) & 0xFF) << 8);
 }
 
 extern "C" int trw_sync_test_active(void) {
@@ -133,7 +151,7 @@ extern "C" void trw_sync_frame(uint8_t* rdram) {
     // threads; hashed while they run, their buffers would differ by timing
     // alone. (The game sees them finish only at its next idle point anyway.)
     ultramodern::wait_for_deterministic_tasks();
-    uint32_t header[2] = { frame++, (uint32_t)MEM_W(0, (gpr)(int32_t)0x801407B8) };
+    uint32_t header[2] = { frame++, (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x801407B8)) };
     uint64_t retraces = ultramodern::deterministic_vi_count();
     std::fwrite(header, sizeof(header), 1, sync_file);
     std::fwrite(&retraces, sizeof(retraces), 1, sync_file);

@@ -15,10 +15,14 @@
 #   5. builds PaxDino (skip with -SkipGameBuild to build it
 #      from Visual Studio instead).
 #
+# -PalRom (optional) adds the Europe ROM: it becomes turokrw.pal.z64 and
+# RecompiledFuncsPal/ is generated too.
+#
 # -Rom can be left out once turokrw.us.z64 is in place. Rerun with -Regenerate
 # after changing turokrw.us.toml or the symbol file.
 param(
     [string]$Rom,
+    [string]$PalRom,
     [string]$Preset = "windows-release",
     [switch]$Regenerate,
     [switch]$SkipGameBuild
@@ -128,6 +132,29 @@ if ($Regenerate -or -not (Test-Path "RecompiledFuncs\recomp_overlays.inl")) {
     & $n64recomp.FullName "turokrw.us.toml"
     if ($LASTEXITCODE -ne 0) { throw "N64Recomp failed." }
     # Pick up the new RecompiledFuncs/*.c.
+    cmake --preset $Preset
+    if ($LASTEXITCODE -ne 0) { throw "CMake configure failed." }
+}
+
+# The PAL ROM is optional: with turokrw.pal.z64 in the repo root (or -PalRom),
+# generate RecompiledFuncsPal/ too.
+if ($PalRom) {
+    $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $PalRom))
+    switch ($bytes[0]) {
+        0x80 { }
+        0x37 { for ($i = 0; $i -lt $bytes.Length; $i += 2) { $t = $bytes[$i]; $bytes[$i] = $bytes[$i + 1]; $bytes[$i + 1] = $t } }
+        0x40 { for ($i = 0; $i -lt $bytes.Length; $i += 4) { $t = $bytes[$i]; $bytes[$i] = $bytes[$i + 3]; $bytes[$i + 3] = $t; $t = $bytes[$i + 1]; $bytes[$i + 1] = $bytes[$i + 2]; $bytes[$i + 2] = $t } }
+        default { throw "$PalRom doesn't look like an N64 ROM." }
+    }
+    [System.IO.File]::WriteAllBytes((Join-Path $root "turokrw.pal.z64"), $bytes)
+}
+if ((Test-Path "turokrw.pal.z64") -and ($Regenerate -or $PalRom -or -not (Test-Path "RecompiledFuncsPal\recomp_overlays.inl"))) {
+    cmake --build $buildDir --target N64RecompCLI
+    if ($LASTEXITCODE -ne 0) { throw "Building N64Recomp failed." }
+    $n64recomp = Get-ChildItem $buildDir -Recurse -Filter "N64Recomp.exe" | Select-Object -First 1
+    Write-Host "Running N64Recomp for the PAL ROM..."
+    & $n64recomp.FullName "turokrw.pal.toml"
+    if ($LASTEXITCODE -ne 0) { throw "N64Recomp failed on the PAL ROM." }
     cmake --preset $Preset
     if ($LASTEXITCODE -ne 0) { throw "CMake configure failed." }
 }

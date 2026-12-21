@@ -13,6 +13,9 @@ namespace trw::netplay {
     // players must have the same build), and PAXDINO_NETPLAY if it's set (the
     // joiner waits for the host's answer then).
     void start(const char* version);
+    // Which ROM the launcher starts ("" US, "PAL"): part of the version, so
+    // players on different ROMs don't play together.
+    void set_rom(const char* tag);
     // The session has started: the game plays online.
     bool active();
     // This PC's player's controller port (0 hosting, 1 joining).
@@ -46,6 +49,8 @@ namespace trw::netplay {
         std::string code;
         int players; // in it now (1 to 3: full ones aren't listed)
         std::string name;
+        bool pal = false;     // the host plays the PAL ROM (else the USA one)
+        bool same_rom = true; // the ROM loaded here: joinable (else the join says to Change ROM)
     };
     enum class ListState { Idle, Loading, Done, Failed };
     // Asks for the list (off the UI's thread); public_games gives the last

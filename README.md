@@ -24,8 +24,11 @@ By [wootbeer](https://github.com/wootbeer).
 - Local multiplayer, up to 4 players, each with their own controller or the
   keyboard.
 - Online netplay, 2 to 4 players, each on their own PC or phone with their own view:
-  join codes, public games and chat. Everyone needs the same PaxDino build.
+  join codes, public games and chat. Everyone needs the same PaxDino build
+  and the same ROM (USA or PAL); the public games list says which.
 - Crossplay: PC and Android play together in the same netplay match.
+- USA and PAL ROMs. The PAL one plays in English for now, and
+  mods are USA only.
 - Earn medals in bot matches.
 - Co-op Frag Tag trial bug fixed (needs the 1.0 USA ROM).
 - Classic and Modern settings presets.
@@ -42,14 +45,20 @@ By [wootbeer](https://github.com/wootbeer).
 - And much, much more.
 
 ## Game Files
-You need your own data file, Turok - Rage Wars (USA).
-SHA-1:
-11C2DD51FFCECC5D8134CEC96FFCF9C44B15DB48 (.n64)
-9F8CB190831945F6F707AA8C2B20E04FA4276795 (.z64)
-`.v64` files work too.
+You need your own data file, one of these:
+
+- Turok - Rage Wars (USA)\
+  SHA-1 9F8CB190831945F6F707AA8C2B20E04FA4276795 (.z64),
+  11C2DD51FFCECC5D8134CEC96FFCF9C44B15DB48 (.v64)
+- Turok - Rage Wars (Europe) (En,Fr,It)\
+  SHA-1 0B54615930A55675955EEF8D8A22F1DFC34D2B44 (.z64),
+  A0173D69A2DFD793B8A23092D7EDC79FA5A61C0C (.v64)
+
+`.n64` files work too. The German ROM isn't supported yet.
 
 Start the game, pick **Load ROM** and select your file. It only has to be
-done once.
+done once. **Change ROM** switches to the other one; the one you loaded
+last is the one that starts.
 
 New installs are portable: settings, saves and the ROM are kept in the
 game's own folder (a `portable.txt` there marks it; for the Linux AppImage,

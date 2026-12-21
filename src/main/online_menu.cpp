@@ -47,6 +47,7 @@ namespace {
     Button* start_button = nullptr; // the host: start with the players in
     Label* status_label = nullptr;
     Label* update_label = nullptr; // a newer PaxDino is out (trw::update)
+    Label* rom_label = nullptr;    // which ROM this player runs, small by the title
     bool update_shown = false;
     Label* code_label = nullptr; // the host's join code, big
     Element* lobby_card = nullptr; // while hosting or joining: the code, the players, Start
@@ -384,6 +385,11 @@ namespace {
     constexpr float kTextSize = 26.0f;  // descriptions and lists
     constexpr float kSmallSize = 22.0f; // hints and details
 
+    // The ROM this player loaded: netplay only joins games on the same one.
+    std::string rom_text() {
+        return std::string(game_id.begin(), game_id.end()) == "trw.n64.pal" ? "PAL ROM" : "USA ROM";
+    }
+
     Label* text_label(ContextId context, Element* parent, const std::string& text, float size, theme::color color = theme::color::Text) {
         Label* label = context.create_element<Label>(parent, text, theme::Typography::Body);
         label->set_font_size(size);
@@ -426,6 +432,10 @@ namespace {
         header_left->set_padding(16.0f);
         header_left->set_padding_left(20.0f);
         context.create_element<Label>(header_left, "Netplay", theme::Typography::Header3);
+        header_left->set_gap(16.0f);
+        header_left->set_align_items(AlignItems::Baseline);
+        rom_label = text_label(context, header_left, rom_text(), kSmallSize, theme::color::TextDim);
+        rom_label->set_white_space(WhiteSpace::Nowrap);
 
         Element* body = modal->get_body();
         Element* column = context.create_element<Container>(body, FlexDirection::Column, JustifyContent::FlexStart);
@@ -451,7 +461,7 @@ namespace {
         nickname_input->set_text(nickname_text);
         nickname_input->add_text_changed_callback([](const std::string& text) { nickname_text = text; });
         text_label(context, name_row,
-            "2 to 4 players on their own PCs, by the host's game settings, each with their own controls.",
+            "2 to 4 players on their own device, by the host's game settings, each with their own controls.",
             kSmallSize, theme::color::TextDim);
 
         // Host and Join, side by side.
@@ -645,6 +655,7 @@ void trw::online_menu::open(const std::u8string& id) {
             previous.open();
         }
     }
+    in_menu_context([] { rom_label->set_text(rom_text()); }); // Change ROM since it was made
     modal->open();
     trw::update::check();
     in_menu_context([] { host_button->focus(); });
@@ -692,7 +703,7 @@ namespace {
         size_t first = list_page * kListShown;
         std::string key = note + "#" + std::to_string(list_page);
         for (const auto& g : games) {
-            key += "|" + g.code + g.name + std::to_string(g.players);
+            key += "|" + g.code + g.name + std::to_string(g.players) + (g.pal ? "P" : "U");
         }
         if (key == shown_list) {
             return;
@@ -705,7 +716,10 @@ namespace {
                 if (first + i < games.size()) {
                     const trw::netplay::PublicGame& g = games[first + i];
                     list_codes[i] = g.code;
-                    list_buttons[i]->set_text(g.name + "  (" + std::to_string(g.players) + "/4)");
+                    // Which ROM the host plays: the other one's can't be joined
+                    // without Change ROM (joining says so).
+                    list_buttons[i]->set_text(g.name + "  (" + std::to_string(g.players) + "/4)  " + (g.pal ? "PAL" : "USA") +
+                        (g.same_rom ? "" : " - needs the " + std::string(g.pal ? "PAL" : "USA") + " ROM"));
                     list_buttons[i]->set_display(Display::Flex);
                 }
                 else {

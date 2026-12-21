@@ -12,6 +12,7 @@
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
 #include "recomp.h"
+#include "trw_game_version.h"
 
 // --- COP0 Status register read -------------------------------------------
 // __osGetSR() just does `mfc0 $v0, C0_SR` on real hardware. Nothing in this
@@ -72,9 +73,9 @@ extern "C" void __osDispatchThread_recomp(uint8_t* rdram, recomp_context*) {
 // Replicated here against the same addresses so anything that later blocks
 // on that queue (expecting the mutex-primed message) doesn't deadlock.
 extern "C" void __osSiCreateAccessQueue_recomp(uint8_t* rdram, recomp_context*) {
-    constexpr int32_t si_access_queue_enabled = 0x800D3050;
-    constexpr int32_t si_access_queue = 0x801467E8;
-    constexpr int32_t si_access_queue_msgs = 0x801467E0;
+    const int32_t si_access_queue_enabled = trw::data_addr((int32_t)0x800D3050);
+    const int32_t si_access_queue = trw::data_addr((int32_t)0x801467E8);
+    const int32_t si_access_queue_msgs = trw::data_addr((int32_t)0x801467E0);
     MEM_W(0, si_access_queue_enabled) = 1;
     osCreateMesgQueue(rdram, si_access_queue, si_access_queue_msgs, 1);
     osSendMesg(rdram, si_access_queue, 0, 0);
@@ -132,6 +133,7 @@ extern "C" void osGetCurrFaultedThread_recomp(uint8_t*, recomp_context* ctx) {
 // (turokrw.us.toml).
 extern "C" void trw_set_clock_rate(uint8_t* rdram) {
     constexpr uint64_t clock_rate = 62'500'000ull * 3 / 4;
-    MEM_W(0, (gpr)(int32_t)0x80147B00) = (int32_t)(clock_rate >> 32);
-    MEM_W(4, (gpr)(int32_t)0x80147B00) = (int32_t)(uint32_t)clock_rate;
+    const gpr os_clock_rate = (gpr)trw::data_addr((int32_t)0x80147B00);
+    MEM_W(0, os_clock_rate) = (int32_t)(clock_rate >> 32);
+    MEM_W(4, os_clock_rate) = (int32_t)(uint32_t)clock_rate;
 }

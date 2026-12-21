@@ -3,6 +3,7 @@
 *.n64
 *.v64
 RecompiledFuncs/
+RecompiledFuncsPal/
 build*/
 rsp/
 tools/asm/

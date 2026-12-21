@@ -31,6 +31,12 @@ SEGMENTS = [
     ("ovl",  0x164000, 0x1B22B4, 0x00400000, 0x1B5A50),
 ]
 
+# The PAL ROM (Europe, NRWX; docs/PAL.md): the second block is at ROM 0xF0000.
+PAL_SEGMENTS = [
+    ("main", 0x001000, 0x0C28A0, 0x00200400, 0x0F0000),
+    ("ovl",  0x0F0000, 0x13F544, 0x00400000, 0x142D20),
+]
+
 JR_RA = 0x03E00008
 
 
@@ -295,7 +301,10 @@ def main():
     ap.add_argument("--n64sym", nargs="*", default=[])
     ap.add_argument("--extra", nargs="*", default=[],
                     help="files of 'name = 0xADDR;' to force in (e.g. hand-identified libultra)")
+    ap.add_argument("--pal", action="store_true", help="the PAL ROM's layout (docs/PAL.md)")
     args = ap.parse_args()
+    if args.pal:
+        SEGMENTS[:] = PAL_SEGMENTS
     rom = open(args.rom, "rb").read()
 
     starts = {}   # vram -> (name or None, source)

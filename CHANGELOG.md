@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.12 Beta] - 2026-12-21
+
+### Added
+- The PAL ROM (Europe, English/French/Italian). Load ROM or Change ROM takes
+  either one, and the one you loaded last starts. It runs at 60 like the US
+  one. Netplay works between players on the same ROM (PAL with PAL, US with
+  US), and the public games list says USA or PAL by each game. Mods are
+  off on PAL, and it's English only for now
+- The Netplay screen says which ROM you're on (USA or PAL), next to its
+  title
+
+### Changed
+- Loading a version PaxDino doesn't run (like the German ROM) says which
+  ones it does run
+
 ## [0.1.11 Beta] - 2026-12-20
 
 ### Added

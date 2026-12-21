@@ -40,6 +40,7 @@
 #include "dr_mp3.h"
 #include "dr_wav.h"
 #include "ultramodern/ultramodern.hpp"
+#include "trw_game_version.h"
 #define STB_VORBIS_HEADER_ONLY
 #define STB_VORBIS_NO_STDIO
 #define STB_VORBIS_NO_PUSHDATA_API
@@ -467,7 +468,7 @@ extern "C" int32_t trw_music_seqp_vol(uint8_t* rdram, uint32_t seqp, int32_t vol
     // func_0025DAD4 and cleared by func_0025DAE4), down to silence. The duck
     // starts a frame before the game reads as paused, so its volumes are
     // left out here: the file plays on at its level through the pause.
-    bool ducked = *reinterpret_cast<const uint32_t*>(rdram + (kMusicDucked - 0x80000000u)) != 0;
+    bool ducked = *reinterpret_cast<const uint32_t*>(rdram + (trw::data_addr(kMusicDucked) - 0x80000000u)) != 0;
     if (ducked) {
         return 0;
     }

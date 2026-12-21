@@ -17,11 +17,12 @@
 #include "trw_crosshair.h"
 #include "trw_menu_cursor.h"
 #include "trw_music.h"
+#include "trw_game_version.h"
 
 namespace {
     // The game's Cheats menu settings (func_00420E90), now set from the
     // Cheats tab (the menu itself is left out, turokrw.us.toml).
-    constexpr int32_t kCheatFlags = (int32_t)0x80140208;
+    const trw::GameAddr<int32_t> kCheatFlags{ (int32_t)0x80140208 };
     struct CheatBit {
         trw::config::Option option;
         uint32_t bit;
@@ -39,14 +40,14 @@ namespace {
 
     // The player profiles (four of 0x190 bytes) and the unlock bits in them,
     // as offsets into a profile (docs/RAM_NOTES.md).
-    constexpr uint32_t kProfiles = 0x800FCB00;
+    const trw::GameAddr<uint32_t> kProfiles{ 0x800FCB00 };
     constexpr uint32_t kProfileSize = 0x190;
     constexpr uint32_t kMenuOptionsAndLevelsStart = 0x7C; // main menu options, then 1 Player
     constexpr uint32_t kMenuOptionsAndLevelsEnd = 0x94;   // Trials, Time Trial and Frag Fest levels
 
     // The trials map (pointer at 0x800DF2F0) and its copy of the level bits
     // (36 bits from +0xA74), and whether it's being built (trw_trial_map_build).
-    constexpr int32_t kTrialMap = (int32_t)0x800DF2F0;
+    const trw::GameAddr<int32_t> kTrialMap{ (int32_t)0x800DF2F0 };
     constexpr uint32_t kTrialMapLevelBits = 0xA74;
     constexpr uint32_t kTrialMapLevelBytes = 5;
     bool trial_map_building = false;
@@ -67,7 +68,7 @@ namespace {
     // The player objects (docs/RAM_NOTES.md): the first at *0x8013EF84, the
     // rest 0x16E8 apart; the controller port at +0x5D4. The GameShark codes'
     // addresses are for a player at 0x80335F40, so they're offsets from it.
-    constexpr int32_t kPlayerPointer = (int32_t)0x8013EF84;
+    const trw::GameAddr<int32_t> kPlayerPointer{ (int32_t)0x8013EF84 };
     constexpr uint32_t kPlayerPort = 0x5D4;
     constexpr uint32_t kPlayerHealth = 0x5E6;     // halfword, 0x6400 is 100
     constexpr uint32_t kPlayerJumpSpeed = 0x20;   // float, up
@@ -84,9 +85,9 @@ namespace {
     // The game's mode (0x801407B8): 0-4 the boot screens, 8 the front end,
     // 20 a fade; anything else is a match. The match clock (float, counting
     // down; 0 for no time limit) is at 0x801407F4.
-    constexpr int32_t kGameMode = (int32_t)0x801407B8;
-    constexpr int32_t kMatchClock = (int32_t)0x801407F4;
-    constexpr int32_t kMatchPaused = (int32_t)0x801407D4; // the pause list or its options are up
+    const trw::GameAddr<int32_t> kGameMode{ (int32_t)0x801407B8 };
+    const trw::GameAddr<int32_t> kMatchClock{ (int32_t)0x801407F4 };
+    const trw::GameAddr<int32_t> kMatchPaused{ (int32_t)0x801407D4 }; // the pause list or its options are up
     float held_clock = 0.0f;
 
     bool in_match(uint8_t* rdram) {
@@ -107,7 +108,7 @@ namespace {
 // mouse's turn, the cheats, Loadout Restrictions) wrote over them (issue 7:
 // crashes after quitting and restarting matches).
 extern "C" int trw_player_live(uint8_t* rdram, uint32_t player) {
-    uint32_t node = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8013EFA0);
+    uint32_t node = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x8013EFA0));
     for (int i = 0; i < 8 && valid_player(node); i++) {
         if (node == player) {
             return 1;
@@ -130,7 +131,7 @@ namespace {
     int16_t saved_look_spring[4] = { -1, -1, -1, -1 }; // a port's own setting while overridden
 
     void apply_look_spring(uint8_t* rdram) {
-        uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8013EF84);
+        uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x8013EF84));
         if (!valid_player(first)) {
             return;
         }
@@ -285,7 +286,7 @@ extern "C" uint32_t trw_skin_count(uint8_t* rdram, gpr offset, gpr count) {
     if (!trw::config::get_option(trw::config::Option::AllSkins)) {
         return (uint32_t)count;
     }
-    uint32_t byte = 0x800FCB57u + (uint32_t)offset;
+    uint32_t byte = TRW_DATA(0x800FCB57u) + (uint32_t)offset;
     if (byte < kProfiles || byte >= kProfiles + 4 * kProfileSize) {
         return (uint32_t)count;
     }
@@ -367,14 +368,14 @@ extern "C" uint32_t trw_frame_step(uint8_t* rdram, uint32_t step_bits) {
     }
     // The game's average (func_00292818), without its floor.
     uint32_t c[4] = {
-        (uint32_t)MEM_W(0, (gpr)(int32_t)0x80140C34), (uint32_t)MEM_W(0, (gpr)(int32_t)0x80140CA4),
-        (uint32_t)MEM_W(0, (gpr)(int32_t)0x801199F8), (uint32_t)MEM_W(0, (gpr)(int32_t)0x801408AC),
+        (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x80140C34)), (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x80140CA4)),
+        (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x801199F8)), (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x801408AC)),
     };
     uint32_t sum = c[0] + c[1] + c[2] + c[3];
     uint32_t most = std::max(std::max(c[0], c[1]), std::max(c[2], c[3]));
     uint32_t retraces = std::max<uint32_t>((sum - most + 2) / 3, 1);
-    MEM_W(0, (gpr)(int32_t)0x801408A8) = 1; // the wait
-    uint32_t rate_bits = (uint32_t)MEM_W(0, (gpr)(int32_t)0x80140C3C); // 60.0, retraces a second
+    MEM_W(0, (gpr)(int32_t)TRW_DATA(0x801408A8)) = 1; // the wait
+    uint32_t rate_bits = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x80140C3C)); // 60.0, retraces a second
     float rate;
     std::memcpy(&rate, &rate_bits, sizeof(rate));
     float step = (float)(retraces * 15) / rate;
@@ -446,7 +447,7 @@ extern "C" void trw_apply_extras(uint8_t* rdram) {
     // options opened from the pause list (drawn full-screen like the front
     // end's, in its 284-pixel video mode), not in play or on the pause list
     // over it.
-    bool pause_options = MEM_W(0, (gpr)kMatchPaused) != 0 && (uint32_t)MEM_W(0, (gpr)(int32_t)(0x8014B508 + 8)) == 284;
+    bool pause_options = MEM_W(0, (gpr)kMatchPaused) != 0 && (uint32_t)MEM_W(0, (gpr)(int32_t)(TRW_DATA(0x8014B508) + 8)) == 284;
     bool filter_off = trw::config::get_screen_filter_menus_only() && in_match(rdram) && !pause_options;
     RT64::setScreenFilter(filter_off ? RT64::ScreenFilter::None : static_cast<RT64::ScreenFilter>(trw::config::get_screen_filter()));
     // Bloom only in play: the menus' gold text (the front end's and the pause

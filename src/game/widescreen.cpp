@@ -31,11 +31,12 @@
 #include "trw_netplay.h"
 #include "ultramodern/config.hpp"
 #include "trw_menu_cursor.h"
+#include "trw_game_version.h"
 
 namespace {
     // The display list head the game draws through (gDL), and the game's two
     // display list buffers.
-    constexpr uint32_t kDlHead = 0x8010A574;
+    const trw::GameAddr<uint32_t> kDlHead{ 0x8010A574 };
     constexpr uint32_t kDlBufferA = 0x806D2000;
     constexpr uint32_t kDlBufferB = 0x806E9000;
 
@@ -49,8 +50,8 @@ namespace {
 
     // The first player view (its size, floats at +0x29C / +0x2A0, is the
     // whole screen with one player) and the game's video mode width.
-    constexpr uint32_t kFirstView = 0x8013F008;
-    constexpr uint32_t kViModeWidth = 0x8014B508 + 8;
+    const trw::GameAddr<uint32_t> kFirstView{ 0x8013F008 };
+    const trw::GameAddr<uint32_t> kViModeWidth{ 0x8014B508 + 8 };
     constexpr uint32_t kMenuWidth = 284; // the menus' video mode width
 
     bool hud_anchored = false;
@@ -83,7 +84,7 @@ namespace {
 
     // The game's top-level mode (src/main/fps_controls.cpp): 0-4 boot and
     // title, 8 the front end, 20 between modes; anything else is a match.
-    constexpr uint32_t kGameMode = 0x801407B8;
+    const trw::GameAddr<uint32_t> kGameMode{ 0x801407B8 };
 
     bool in_match(uint8_t* rdram) {
         uint32_t mode = (uint32_t)MEM_W(0, (gpr)(int32_t)kGameMode);
@@ -111,7 +112,7 @@ namespace {
     int match_humans = 0;
 
     int human_players(uint8_t* rdram) {
-        uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8013EF84);
+        uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x8013EF84));
         if (!in_match(rdram)) {
             match_humans = 0;
         }
@@ -245,7 +246,7 @@ extern "C" void trw_hud_begin(uint8_t* rdram, gpr hud_player) {
     // view when it can: counting the HUDs drawn since the frame began is
     // thrown by a frame start missed or seen twice.
     {
-        uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)0x8013EF84);
+        uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x8013EF84));
         uint32_t player = (uint32_t)hud_player;
         if (first >= 0x80000400u && player >= first && player < first + 4 * 0x16E8u && (player - first) % 0x16E8u == 0) {
             view = (player - first) / 0x16E8u;
@@ -336,7 +337,7 @@ extern "C" void trw_hud_anchor(uint8_t* rdram, int on) {
 // colours its own scaled by the fade. The colour (r, g, b, then the env's
 // three) is at 0x80135798 (func_002AAA6C).
 extern "C" void trw_kill_name_colour(uint8_t* rdram, gpr entry) {
-    const gpr colour = (gpr)(int32_t)0x80135798;
+    const gpr colour = (gpr)(int32_t)TRW_DATA(0x80135798);
     uint32_t fade = std::min<uint32_t>((uint32_t)MEM_W(0x12F4, entry), 255);
     for (int i = 0; i < 3; i++) {
         uint32_t c = std::min<uint32_t>((uint32_t)MEM_W(i * 4, colour), 255) * fade / 255;
@@ -419,11 +420,11 @@ namespace {
 // top of the screen stack at *0x80144E00 when that's -1); -1 if unknown. As
 // src/main/fps_controls.cpp reads it.
 static int32_t front_end_screen(uint8_t* rdram) {
-    int32_t screen = MEM_W(0, (gpr)(int32_t)0x80144E18);
+    int32_t screen = MEM_W(0, (gpr)(int32_t)TRW_DATA(0x80144E18));
     if (screen >= 0) {
         return screen;
     }
-    uint32_t stack = (uint32_t)MEM_W(0, (gpr)(int32_t)0x80144E00);
+    uint32_t stack = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x80144E00));
     if (!valid_widget(stack)) {
         return -1;
     }
@@ -1256,6 +1257,7 @@ extern "C" int trw_pause_resume_direction(void) {
 // stop there. Returns the one it stopped at, or 0.
 template <typename Visit>
 static uint32_t walk_texts(uint8_t* rdram, uint32_t root, uint32_t string_id, Visit visit, int limit = 1024) {
+    string_id = trw::text_id(string_id); // the US IDs, in the running game's string list
     uint32_t stack[16];
     int depth = 0;
     uint32_t w = root;
@@ -1336,12 +1338,14 @@ static void grey_out_item(uint8_t* rdram, uint32_t root, uint32_t string_id) {
             MEM_W(0x10, (gpr)(int32_t)w) = (int32_t)((uint32_t)MEM_W(0x10, (gpr)(int32_t)w) | kGreyed);
         }
     }
-    // The text drawn dim with it: a text with a colour of its own (+0x30,
-    // 0xFF000000 on Multiplayer and Controller Pak) is drawn so greyed or
-    // not; the trials' (0x00030000) follow their item.
+    // The text drawn dim with it: a text with a colour of its own (+0x30's
+    // top half 0xFF00: Multiplayer and Controller Pak, and on PAL 1 Player
+    // Trials too) is drawn so greyed or not; one of 0x0003 follows its item.
+    // The low half is kept (0 on the US ROM, 5 on PAL).
     constexpr uint32_t kOwnColour = 0xFF000000, kItemColour = 0x00030000;
-    if ((uint32_t)MEM_W(0x30, (gpr)(int32_t)text) == kOwnColour) {
-        MEM_W(0x30, (gpr)(int32_t)text) = (int32_t)kItemColour;
+    uint32_t colour = (uint32_t)MEM_W(0x30, (gpr)(int32_t)text);
+    if ((colour & 0xFFFF0000u) == kOwnColour) {
+        MEM_W(0x30, (gpr)(int32_t)text) = (int32_t)(kItemColour | (colour & 0xFFFFu));
     }
 }
 
@@ -1713,8 +1717,8 @@ extern "C" void trw_menu_widget_begin(uint8_t* rdram, gpr widget, gpr sp) {
     }
     publish_menu_items(rdram, (uint32_t)widget);
     title_screen.store(is_title_menu(rdram, (uint32_t)widget));
-    resume_direction.store(MEM_W(0, (gpr)(int32_t)0x801407D4) != 0 ? resume_item_direction(rdram, (uint32_t)widget) : 2);
-    if (MEM_W(0, (gpr)(int32_t)0x801407D4) != 0) {
+    resume_direction.store(MEM_W(0, (gpr)(int32_t)TRW_DATA(0x801407D4)) != 0 ? resume_item_direction(rdram, (uint32_t)widget) : 2);
+    if (MEM_W(0, (gpr)(int32_t)TRW_DATA(0x801407D4)) != 0) {
         fade_pause_items(rdram, (uint32_t)widget);
     }
     if (!trw_widescreen_active() || !menu_screen(rdram) || !head_valid(rdram)) {

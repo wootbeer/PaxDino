@@ -25,6 +25,7 @@
 
 #include "recomp.h"
 #include "trw_config.h"
+#include "trw_game_version.h"
 
 namespace {
     constexpr uint32_t kDlBufferA = 0x806D2000;
@@ -251,7 +252,7 @@ namespace {
     };
     std::mutex sprite_mutex;
     std::vector<Sprite> sprites;
-    constexpr uint32_t kDlHead = 0x8010A574; // where the game adds its next command
+    const trw::GameAddr<uint32_t> kDlHead{ 0x8010A574 }; // where the game adds its next command
 }
 
 void trw_own_view_sprite(uint8_t* rdram, float x_scale, float y_scale) {
@@ -512,7 +513,7 @@ void trw_own_view(uint8_t* rdram, uint32_t root, int view) {
     // to the top and stretched as one player's would be, its digits 20 lines
     // down. Not while paused: the pause list is drawn there too, around the
     // middle of the screen.
-    bool paused = MEM_W(0, (gpr)(int32_t)0x801407D4) != 0;
+    bool paused = MEM_W(0, (gpr)(int32_t)TRW_DATA(0x801407D4)) != 0;
     float seam = 0.0f; // the top of the lower views
     for (size_t k = 0; k < views.size(); k++) {
         const Viewport& v = viewports[views[k]];
