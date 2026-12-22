@@ -5,6 +5,75 @@ PROGRESS.md has the short version.
 
 # Log
 
+## 2026-12-22, release prep (0.1.13): Character Hands, PAL language
+
+Gap check of Character Hands and the PAL fixes (round 213). Version
+0.1.13: main.cpp, packaging scripts, BUILDING.md, Android versionName
+0.1.13, versionCode 3.
+
+## 2026-12-22, round 213: PAL language, PAL Mods tab (issue 17)
+
+**Language.** On PAL, Options > Language changed only the in-match text;
+the menus stayed in English. The language is the byte at `0x8014C789` (0
+English, 1 French, 2 Italian). The menu strings come from one file with all
+three lists (a header of count/offset pairs, then English, French, Italian).
+At boot, `func_0040FA60_pal` (PAL `0x0040FE20`) copies one language's list
+to the heap (`0x801579A8` points at it). A language change calls the PAL
+function at `0x004121E4`, which reloads that list if a menu is up. The
+PAL function list cut it after two instructions, at `0x004121EC`, where the
+US list starts a function (`func_00411E2C`, also a fall-through from an
+uncalled US function). So the recompiled version loaded a value and
+returned. `tools/pal/make_pal_config.py` now merges a called function into
+the next one when it runs on into it. Checked over the whole PAL list: this
+was the only one. (`0x0041A49C` is also short, but the game's table points
+past it, at `0x0041A4A0`, as in the US ROM, so it's never called.) French
+now shows in the menus, the Controller Pak screens, character select and
+match options, and a match runs. In netplay the language changes through
+the shared menus, so every player has the same one.
+
+**Mods tab.** On PAL (mod ID empty: mods are off) the Mods tab threw
+"ModMenu created before game mod ID was set". It now shows "Mods aren't
+available for this ROM." (`lib-patches/RecompFrontend/0033`). Settings sets
+the mod ID from the current ROM each time it opens, so Change ROM to the US
+one gets the mod list back.
+
+**Gap check.** Character Hands took a view's player from the count of
+weapons drawn this frame, which a view without a weapon (a dead player's,
+in split screen or netplay) would throw off. It now takes the player from
+the HUD drawn after it (its own player pointer), and counts only when that
+isn't known. Checked with Turok's hands forced to Lord of the Dead's: red,
+through the new path. The Classic preset turns it off (the game's look),
+Modern on. The PAL Mods patch applies and builds on Android.
+
+## 2026-12-22, round 212: Character Hands (issue 12)
+
+The first-person hand is always Turok's. Each weapon model draws it from a
+few colour-indexed textures with their own palettes, loaded in the weapon's
+part of the frame's display list (after the second depth clear). Found:
+- Six hand textures across all 18 weapons (back of the hand x2, knuckles,
+  palm, thumb x2), the same colour indices in every weapon that has them;
+  their palettes differ per weapon, and some gun parts share palettes with
+  the hand (the assault rifle), so the textures are matched by a hash of
+  their indices, not their palettes. Same hashes on PAL.
+- Weapon ids (player +0x62E held, +0x770 wanted): 0 Warhammer, 1 Boomerang,
+  2 Tek Crossbow, 3 Mag 60, 4 Shotgun, 5 Assault Rifle, 6 Minigun, 7 Plasma
+  Rifle, 8 Freeze Gun, 9 Flare Gun, 10 Grenades, 11 Scorpion, 12 Napalm
+  Gel, 13 Emaciator, 14 Inflator, 15 Chest Burster, 16 Raptor Claw, 17 Mite
+  Bite; 0x12-0x15 the pickups (not checked).
+- Character ids (player +0x5E0, also the settings block +0x80): 0 Turok,
+  1 Mantid Drone, 2 Campaigner, 3 Fireborn, 4 Mantid Soldier, 5 Adon, 6 Lord
+  of the Dead, 7 Elite Guard, 8 Guardian, 9 Juggernaut, 10 Oblivion Spawn,
+  11 Bastille, 12 Syra, 13 Symbiont, 14 Tal Set, 15 Raptor, 16 Mites.
+
+trw_weapon_end walks the weapon's commands, and for each hand texture's
+palette load writes a recoloured palette behind a branch at the list's head
+and points the load at it: each colour's brightness picks a point on the
+character's dark-mid-light ramp (hand-picked from the portraits). View n is
+player n's. Only the display list changes (left out of netplay's sync
+check, like widescreen), so it's per player and safe in netplay. Checked
+on the Mag 60, Shotgun and Assault Rifle for all 15 characters, and Adon on
+PAL. Skins aren't told apart (one ramp per character).
+
 ## 2026-12-19, round 211: netplay on Android (with PCs)
 
 Lockstep needs a phone (arm64) and a PC (x86-64) to compute the game the

@@ -106,6 +106,7 @@ namespace {
 
         recomp::config::Config& enhancements = recompui::config::get_config("enhancements");
         enhancements.update_option_value("idle_demo", !modern);
+        enhancements.update_option_value("character_hands", modern); // Classic: always Turok's hands
         enhancements.save_config();
     }
 }

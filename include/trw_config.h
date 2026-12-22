@@ -80,6 +80,7 @@ namespace trw::config {
         RandomizeMusic = 14,
         IdleDemo = 15,
         SemiAuto = 16,
+        CharacterHands = 17,
     };
     bool get_option(Option option);
 

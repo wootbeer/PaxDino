@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.13 Beta] - 2026-12-22
+
+### Added
+- Character Hands (Enhancements tab, on by default): your first-person
+  hands take your character's colours instead of always being Turok's,
+  with every weapon. Raptor and the Mantid Mites keep their own claws.
+  It's only how your screen looks, so it's fine in netplay and each player
+  can have it on or off. The Classic preset turns it off
+
+### Fixed
+- PAL: the Language option now changes the menus too (French and
+  Italian), not just the text in a match
+- PAL: the Mods tab crashed the game. It now says mods aren't available
+  for that ROM
+
 ## [0.1.12 Beta] - 2026-12-21
 
 ### Added

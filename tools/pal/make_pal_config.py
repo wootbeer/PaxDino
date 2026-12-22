@@ -96,6 +96,24 @@ for n in sorted(toml_ignored - _names):
             sys.exit('%s: 0x%08X overlaps a PAL function' % (n, a))
         pal_funcs.append((a, sz, n))
 pal_funcs.sort()
+# A function the game calls (found by its jal) that runs on into the next one
+# instead of returning: the next one is the rest of its body (US functions.txt
+# starts a function there). PAL's language change (0x004121E4: the strings in
+# the chosen language, if a menu is up) is one; cut at 0x004121EC, it only
+# loaded a value and returned, so the menus stayed in English.
+def falls_through(a, sz):
+    w = word(pal_rom, PAL_SEG, a + sz - 8)
+    op = w >> 26
+    return not ((op == 0 and w & 0x3F == 8) or op == 2 or (op == 4 and (w >> 16) & 0x3FF == 0))
+merged = []
+for a, sz, n in pal_funcs:
+    if merged and merged[-1][2].startswith('palfunc_') and merged[-1][1] >= 8 \
+            and merged[-1][0] + merged[-1][1] == a and falls_through(*merged[-1][:2]):
+        pa, psz, pn = merged.pop()
+        merged.append((pa, psz + sz, pn))
+        continue
+    merged.append((a, sz, n))
+pal_funcs = merged
 pal_by_name = {n: (a, sz) for a, sz, n in pal_funcs}
 
 

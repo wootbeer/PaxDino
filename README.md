@@ -27,9 +27,10 @@ By [wootbeer](https://github.com/wootbeer).
   join codes, public games and chat. Everyone needs the same PaxDino build
   and the same ROM (USA or PAL); the public games list says which.
 - Crossplay: PC and Android play together in the same netplay match.
-- USA and PAL ROMs. The PAL one plays in English for now, and
-  mods are USA only.
+- USA and PAL ROMs. The PAL one has English, French and Italian
+  (Options in the game), and mods are USA only.
 - Earn medals in bot matches.
+- Character Hands: your first-person hands match the character you picked.
 - Co-op Frag Tag trial bug fixed (needs the 1.0 USA ROM).
 - Classic and Modern settings presets.
 - CRT, Scanlines and LCD screen filters.

@@ -70,5 +70,9 @@ It reads the match results in `tools/pal/data` (addresses and names only):
   for the US code). Netplay's version includes the ROM, so PAL and US
   players don't join each other.
 
-Not done: the German ROM (`NRWD`), its own build again; the language (the
-game shows English; French and Italian are in the ROM).
+- The language (Options, the byte at `0x8014C789`) works as on the console:
+  the menus reload in it when you go back. Its reload function
+  (`0x004121E4`) runs on into the next listed one, so the script merges
+  them (a cut-short version did nothing; STATUS.md round 213).
+
+Not done: the German ROM (`NRWD`), its own build again.

@@ -104,6 +104,7 @@ namespace {
         { &sound_id, "randomize_game_music" },
         { &enhancements_id, "idle_demo" },
         { &cheats_id, "rapid_fire_semi_auto" },
+        { &enhancements_id, "character_hands" },
     };
 }
 
@@ -299,6 +300,13 @@ void trw::config::add_extra_tabs() {
         "Demo",
         "Enable or disable title screen demo match.",
         false
+    );
+
+    enhancements.add_bool_option(
+        "character_hands",
+        "Character Hands",
+        "The first-person hands in your character's colours instead of Turok's. Raptor and the Mantid Mites keep the game's.",
+        true
     );
 
     enhancements.add_bool_option(

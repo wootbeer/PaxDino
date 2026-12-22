@@ -32,6 +32,7 @@
 #include "ultramodern/config.hpp"
 #include "trw_menu_cursor.h"
 #include "trw_game_version.h"
+#include "trw_character_hands.h"
 
 namespace {
     // The display list head the game draws through (gDL), and the game's two
@@ -173,7 +174,8 @@ namespace {
     }
 }
 
-static void trw_weapon_end(uint8_t* rdram);
+// `player`: the view's player (0 the first) when known (its HUD's), else -1.
+static void trw_weapon_end(uint8_t* rdram, int player = -1);
 
 // True while the picture is expanded past 4:3.
 extern "C" int trw_widescreen_active(void) {
@@ -237,21 +239,23 @@ extern "C" void trw_hud_begin(uint8_t* rdram, gpr hud_player) {
     hud_this_frame.store(true);
     view_after_hud = true;
     trw_pause_hold_wheels();
-    trw_weapon_end(rdram);
-    hud_anchored = false;
-    hud_split = false;
-    hud_scissored = false;
     uint32_t view = hud_view++;
     // The HUD's own player (its s0, 0x16E8 apart from the first) gives its
     // view when it can: counting the HUDs drawn since the frame began is
     // thrown by a frame start missed or seen twice.
+    int own_player = -1;
     {
         uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x8013EF84));
         uint32_t player = (uint32_t)hud_player;
         if (first >= 0x80000400u && player >= first && player < first + 4 * 0x16E8u && (player - first) % 0x16E8u == 0) {
             view = (player - first) / 0x16E8u;
+            own_player = (int)view;
         }
     }
+    trw_weapon_end(rdram, own_player); // the weapon was this player's
+    hud_anchored = false;
+    hud_split = false;
+    hud_scissored = false;
     if (!trw_widescreen_active() || !in_match(rdram) || !head_valid(rdram)) {
         return;
     }
@@ -882,6 +886,183 @@ namespace {
     }
 }
 
+// Character Hands (src/game/character_hands.cpp): the weapon's palette loads
+// (a G_SETTIMG of 16-bit colours, then a G_LOADTLUT) for the hand's
+// textures are pointed at copies in the character's colours, in data behind
+// a branch at the display list's head. Only the display list changes, as
+// with widescreen, so netplay's games stay the same (src/game/sync_test.cpp
+// leaves the display list buffers out).
+namespace {
+    struct HandWalk {
+        uint8_t* rdram;
+        uint32_t seg_base[16];
+        struct Tlut {
+            uint32_t cmd, addr;
+            int count;
+            uint32_t tex, tex_bytes; // the colour-indexed texture loaded before it
+        };
+        uint32_t tex = 0, tex_bytes = 0;
+        Tlut tluts[24];
+        int tlut_count = 0;
+        uint32_t pending_cmd = 0, pending_addr = 0; // the last G_SETTIMG of 16-bit colours
+        bool done = false;
+
+        bool resolve(uint32_t addr, uint32_t& out) const {
+            if (addr >= 0x80000000u) {
+                out = addr;
+                return true;
+            }
+            uint32_t seg = (addr >> 24) & 0xF;
+            if (seg != 0 && seg_base[seg] == 0xFFFFFFFFu) {
+                return false;
+            }
+            out = 0x80000000u | ((seg == 0 ? 0 : seg_base[seg]) + (addr & 0xFFFFFF));
+            return true;
+        }
+
+        void walk(uint32_t addr, uint32_t end, int depth) {
+            for (int n = 0; n < 4096 && !done; n++) {
+                if ((in_frame_dl(addr) && addr >= end) || addr < 0x80000400u || addr >= 0x807FFFF8u) {
+                    done = true;
+                    return;
+                }
+                uint32_t cmd = addr;
+                uint32_t w0 = (uint32_t)MEM_W(0, (gpr)(int32_t)addr);
+                uint32_t w1 = (uint32_t)MEM_W(4, (gpr)(int32_t)addr);
+                addr += 8;
+                switch (w0 >> 24) {
+                case 0xDB: // G_MOVEWORD
+                    if (((w0 >> 16) & 0xFF) == 6) { // G_MW_SEGMENT
+                        seg_base[((w0 & 0xFFFF) / 4) & 0xF] = w1 & 0xFFFFFF;
+                    }
+                    break;
+                case 0xDA: // G_MTX: the next projection (the HUD's) ends the weapon
+                    if (((w0 & 0xFF) ^ 1) & 4) {
+                        done = true;
+                        return;
+                    }
+                    break;
+                case 0xFD: { // G_SETTIMG
+                    uint32_t source;
+                    pending_cmd = 0;
+                    if (!resolve(w1, source)) {
+                        tex = 0;
+                    }
+                    else if (((w0 >> 21) & 7) == 2) { // colour-indexed: a texture
+                        tex = source;
+                        tex_bytes = 0;
+                    }
+                    else if (((w0 >> 21) & 7) == 0 && ((w0 >> 19) & 3) == 2 && in_frame_dl(cmd)) { // 16-bit colours
+                        pending_cmd = cmd;
+                        pending_addr = source;
+                    }
+                    else {
+                        tex = 0;
+                    }
+                    break;
+                }
+                case 0xF3: // G_LOADBLOCK: 16-bit texels for a colour-indexed texture
+                    tex_bytes = (((w1 >> 12) & 0xFFF) + 1) * 2;
+                    break;
+                case 0xF0: // G_LOADTLUT
+                    if (pending_cmd != 0 && tex != 0 && tex_bytes != 0 && tlut_count < 24) {
+                        int count = (int)((w1 >> 14) & 0x3FF) + 1;
+                        if (count == 16 || count == 256) {
+                            tluts[tlut_count++] = Tlut{ pending_cmd, pending_addr, count, tex, tex_bytes };
+                        }
+                    }
+                    pending_cmd = 0;
+                    tex = 0;
+                    break;
+                case 0xDE: { // G_DL
+                    uint32_t target;
+                    if (depth >= 8 || !resolve(w1, target)) {
+                        done = true;
+                        return;
+                    }
+                    walk(target, end, depth + 1);
+                    if (((w0 >> 16) & 0xFF) == 1) { // branch: no return
+                        return;
+                    }
+                    break;
+                }
+                case 0xDF: // G_ENDDL
+                    if (depth > 0) {
+                        return;
+                    }
+                    done = true;
+                    return;
+                }
+            }
+        }
+    };
+
+    // The character of the human player drawing `view` (0 the first), or -1.
+    int view_character(uint8_t* rdram, uint32_t view) {
+        uint32_t first = (uint32_t)MEM_W(0, (gpr)(int32_t)TRW_DATA(0x8013EF84));
+        if (view >= 4 || first < 0x80000400u || first >= 0x80800000u) {
+            return -1;
+        }
+        gpr player = (gpr)(int32_t)(first + view * 0x16E8u);
+        if (MEM_W(0x5D0, player) == 0) {
+            return -1;
+        }
+        return MEM_W(0x5E0, player);
+    }
+
+    void recolour_hands(uint8_t* rdram, uint32_t start, uint32_t end, uint32_t view) {
+        int character = view_character(rdram, view);
+        if (!trw::hands::recolours(character) || !trw::hands::enabled()) {
+            return;
+        }
+        HandWalk w{};
+        w.rdram = rdram;
+        for (int i = 0; i < 16; i++) {
+            w.seg_base[i] = 0xFFFFFFFFu;
+        }
+        w.walk(start, end, 0);
+        uint16_t in[256], out[256];
+        int hands[24];
+        int hand_count = 0;
+        uint32_t size = 0;
+        for (int i = 0; i < w.tlut_count; i++) {
+            const HandWalk::Tlut& t = w.tluts[i];
+            if (t.addr < 0x80000400u || t.addr + t.count * 2 > 0x80800000u ||
+                t.tex < 0x80000400u || t.tex_bytes > 0x1000 || t.tex + t.tex_bytes > 0x80800000u) {
+                continue;
+            }
+            if (trw::hands::is_hand_texture(rdram, t.tex, t.tex_bytes)) {
+                hands[hand_count++] = i;
+                size += t.count * 2;
+            }
+        }
+        if (hand_count == 0) {
+            return;
+        }
+        uint32_t head = (uint32_t)MEM_W(0, (gpr)(int32_t)kDlHead);
+        uint32_t data = head + 8;
+        if (data + size + 0x100 > ((head >= kDlBufferB) ? kDlBuffersEnd : kDlBufferB)) {
+            return;
+        }
+        MEM_W(0, (gpr)(int32_t)head) = (int32_t)0xDE010000u; // gSPBranchList over the palettes
+        MEM_W(4, (gpr)(int32_t)head) = (int32_t)(data + size);
+        uint32_t next = data;
+        for (int h = 0; h < hand_count; h++) {
+            const HandWalk::Tlut& t = w.tluts[hands[h]];
+            for (int c = 0; c < t.count; c++) {
+                in[c] = (uint16_t)MEM_HU(c * 2, (gpr)(int32_t)t.addr);
+            }
+            trw::hands::recolour(character, in, out, t.count);
+            for (int c = 0; c < t.count; c++) {
+                MEM_H(c * 2, (gpr)(int32_t)next) = (int16_t)out[c];
+            }
+            MEM_W(4, (gpr)(int32_t)t.cmd) = (int32_t)next;
+            next += t.count * 2;
+        }
+        MEM_W(0, (gpr)(int32_t)kDlHead) = (int32_t)(data + size);
+    }
+}
+
 // The first-person weapon. In a match each view draws its weapon after a
 // second depth clear (func_00291B00), then its HUD. RT64 matches each
 // frame's matrices to the last frame's by guessing unless they're tagged,
@@ -915,13 +1096,21 @@ static void trw_weapon_begin(uint8_t* rdram) {
 }
 
 // Before a view's HUD.
-static void trw_weapon_end(uint8_t* rdram) {
+static void trw_weapon_end(uint8_t* rdram, int player) {
     if (!weapon_grouped) {
         return;
     }
     weapon_grouped = false;
     if (!head_valid(rdram)) {
         return;
+    }
+    {
+        uint32_t end = (uint32_t)MEM_W(0, (gpr)(int32_t)kDlHead);
+        // Its player: the HUD's, else counted (a view without a weapon,
+        // such as a dead player's, would throw the count off).
+        if (end > weapon_camera.start && (player >= 0 || weapon_view > 0)) {
+            recolour_hands(rdram, weapon_camera.start, end, player >= 0 ? (uint32_t)player : weapon_view - 1);
+        }
     }
     if (weapon_camera.proj_cmd != 0) {
         uint32_t end = (uint32_t)MEM_W(0, (gpr)(int32_t)kDlHead);

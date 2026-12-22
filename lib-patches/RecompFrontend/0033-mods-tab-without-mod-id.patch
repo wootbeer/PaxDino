@@ -1,0 +1,26 @@
+diff --git a/recompui/src/config/ui_config_tab_mods.cpp b/recompui/src/config/ui_config_tab_mods.cpp
+index 227e06d..088894d 100644
+--- a/recompui/src/config/ui_config_tab_mods.cpp
++++ b/recompui/src/config/ui_config_tab_mods.cpp
+@@ -3,6 +3,7 @@
+ #include "recompinput/profiles.h"
+ #include "composites/ui_mod_menu.h"
+ #include "elements/ui_element.h"
++#include "elements/ui_label.h"
+ #include "librecomp/game.hpp"
+ 
+ namespace recompui {
+@@ -12,6 +13,13 @@ void config::create_mods_tab(const std::string &name) {
+         name,
+         config::mods::id,
+         [](ContextId context, Element* parent) {
++            // A game without mods (its mod ID empty): a note in place of the
++            // mod list, which needs an ID.
++            if (get_game_mod_id().empty()) {
++                Label* note = context.create_element<Label>(parent, "Mods aren't available for this ROM.", LabelStyle::Normal);
++                note->set_padding(32.0f);
++                return;
++            }
+             context.create_element<ModMenu>(parent);
+         }
+     );
