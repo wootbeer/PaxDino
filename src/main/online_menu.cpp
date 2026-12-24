@@ -29,6 +29,7 @@
 #include "trw_controls.h"
 #include "trw_netplay.h"
 #include "trw_online_menu.h"
+#include "trw_texture_packs.h"
 #include "trw_update.h"
 #include "trw_upnp.h"
 #include "ultramodern/ultramodern.hpp"
@@ -1121,6 +1122,7 @@ void trw::online_menu::use_session_menu() {
     // Settings that would change one game and not the other's, and mods
     // (both games must run the same code): off for the session.
     recomp::mods::disable_all_mods_unsaved();
+    trw::texture_packs::disable_for_session();
     for (const char* id : { "enhancements", "unlocks", "cheats" }) {
         recompui::config::set_tab_visible(id, false);
     }

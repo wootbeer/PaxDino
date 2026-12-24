@@ -66,8 +66,8 @@ It reads the match results in `tools/pal/data` (addresses and names only):
   out.
 - The audio microcode is the same as the US one.
 - Load ROM and Change ROM take either ROM; the one loaded last starts
-  (`rom_choice.txt` in the data folder). Mods are off on PAL (they're made
-  for the US code). Netplay's version includes the ROM, so PAL and US
+  (`rom_choice.txt` in the data folder). PAL has its own mod ID, `trw.pal`,
+  as a mod is made for one ROM's code (docs/MODS.md). Netplay's version includes the ROM, so PAL and US
   players don't join each other.
 
 - The language (Options, the byte at `0x8014C789`) works as on the console:

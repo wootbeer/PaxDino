@@ -54,6 +54,16 @@ npx wrangler dev --port 8787
 ```
 and launch both games with `PAXDINO_MATCHMAKER=http://127.0.0.1:8787`.
 
+## Testing it
+
+From the repo's root:
+```
+node tools/matchmaker/test.mjs
+```
+It runs `worker.js` with stand-ins for Cloudflare's parts and a fake clock:
+nothing is deployed or sent over the network. Run it after changing
+`worker.js`, before deploying.
+
 ## Public games
 
 A host with Public on is listed under its lobby name (letters, digits,
@@ -61,4 +71,6 @@ spaces and a little punctuation, 24 characters at most, cleaned here and in
 the game) in one more Durable Object, `Directory`. The host's polls refresh
 its entry and player count (every 10 seconds at most); it goes when the
 host's game starts or it stops hosting, or 30 seconds after the last poll.
+One player can list three new games every 10 minutes, counted by IPv4
+address or, over IPv6, by home network (the address's first 64 bits).
 The game's Join panel asks for the list every 15 seconds while it's open.

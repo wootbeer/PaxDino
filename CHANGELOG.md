@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.14 Beta] - 2026-12-24
+
+### Added
+- Mods on the PAL ROM. A mod is made for one ROM, so the Mods tab only shows
+  the ones for the ROM you're on
+- Texture packs, on both ROMs:
+  - RT64 packs (.rtz): install them from the Mods tab
+  - Rice packs (the hires_texture kind made for emulators): put them in the
+    texture_packs folder. Texture Packs on the Graphics tab turns them on or
+    off and has buttons to open the folder and reload. On Android, Install
+    Pack takes the pack's .zip
+- Texture packs are off in netplay, like mods
+- Texture packs are new and only tried with test packs so far, so let me know
+  if one doesn't work
+
+### Fixed
+- Joining a netplay game turned your mods off for good, not just for the
+  session
+- Netplay: public games from players on IPv6 could be missing from the list,
+  because they all shared one limit on new games. This is fixed on the join
+  code server, so it doesn't need a game update
+
 ## [0.1.13 Beta] - 2026-12-22
 
 ### Added

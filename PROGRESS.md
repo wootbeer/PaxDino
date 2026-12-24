@@ -14,6 +14,8 @@ what's needed to run well on PC and the options in the settings.
 
 ## Done
 
+- Mods on both ROMs (docs/MODS.md) and texture packs, RT64 and Rice
+  (`src/main/texture_packs.cpp`, `lib-patches/rt64/0024`).
 - ROM layout, including the TLB: code runs at `0x00200400` and
   `0x00400000`, data through kseg0 (docs/ROM_LAYOUT.md,
   `src/game/tlb_views.cpp`).
@@ -39,8 +41,6 @@ what's needed to run well on PC and the options in the settings.
 
 - **More bots.** The game caps them; find where.
 - **Pickup toggles for Loadout Restrictions.**
-- **HD textures.** RT64 can replace textures with packs matched by hash;
-  the game's textures are stored uncompressed in the ROM.
 - **Online play: getting through routers.** Online Play needs the host's
   UDP port forwarded when playing over the internet; UPnP or hole punching
   could do without.

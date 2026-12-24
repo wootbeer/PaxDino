@@ -1,0 +1,653 @@
+diff --git a/src/common/rt64_rice_hash.h b/src/common/rt64_rice_hash.h
+new file mode 100644
+index 0000000..e497092
+--- /dev/null
++++ b/src/common/rt64_rice_hash.h
+@@ -0,0 +1,199 @@
++//
++// RT64
++//
++
++#pragma once
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <string>
++
++#include "common/rt64_load_types.h"
++#include "shared/rt64_f3d_defines.h"
++
++namespace RT64 {
++    // The key Rice Video names a hi-res texture by ("crc#fmt#siz" plus "#paletteCrc" for color-indexed
++    // textures, lowercase), computed from RDRAM the way Rice did. Adapted from tools/texture_hasher, which
++    // references GlideN64 and RiceVideo (GPL).
++    namespace RiceHash {
++        inline uint32_t calculateDXT(uint32_t txl2words) {
++            return (txl2words == 0) ? 1U : (2048 + txl2words - 1) / txl2words;
++        }
++
++        inline uint32_t txl2Words(uint32_t width, uint32_t size) {
++            static const uint32_t sizeBytes[4] = { 0, 1, 2, 4 };
++            return (size == 0) ? std::max(1U, width / 16) : std::max(1U, width * sizeBytes[size] / 8);
++        }
++
++        inline int reverseDXT(uint32_t val, uint32_t width, uint32_t size) {
++            if (val == 0x800) {
++                return 1;
++            }
++
++            int low = 2047 / val;
++            if (calculateDXT(low) > val) {
++                low++;
++            }
++
++            int high = 2047 / (val - 1);
++            if (low == high) {
++                return low;
++            }
++
++            for (int i = low; i <= high; i++) {
++                if (txl2Words(width, size) == uint32_t(i)) {
++                    return i;
++                }
++            }
++
++            return (low + high) / 2;
++        }
++
++        // RDRAM is stored in 32-bit words, as in the emulators Rice ran in.
++        inline uint32_t crc32(const uint8_t *src, int width, int height, int size, int rowStride) {
++            uint32_t crc = 0;
++            const int bytesPerLine = width << size >> 1;
++            for (int y = height - 1; y >= 0; y--) {
++                uint32_t esi = 0;
++                for (int x = bytesPerLine - 4; x >= 0; x -= 4) {
++                    esi = *reinterpret_cast<const uint32_t *>(src + x);
++                    esi ^= x;
++                    crc = (crc << 4) + ((crc >> 28) & 15);
++                    crc += esi;
++                }
++
++                esi ^= y;
++                crc += esi;
++                src += rowStride;
++            }
++
++            return crc;
++        }
++
++        inline uint8_t maxCI8(const uint8_t *src, uint32_t width, uint32_t height, uint32_t rowStride) {
++            uint8_t val = 0;
++            for (uint32_t y = 0; y < height; y++) {
++                const uint8_t *row = src + rowStride * y;
++                for (uint32_t x = 0; x < width; x++) {
++                    val = std::max(val, row[x]);
++                    if (val == 0xFF) {
++                        return val;
++                    }
++                }
++            }
++
++            return val;
++        }
++
++        inline uint8_t maxCI4(const uint8_t *src, uint32_t width, uint32_t height, uint32_t rowStride) {
++            uint8_t val = 0;
++            width >>= 1;
++            for (uint32_t y = 0; y < height; y++) {
++                const uint8_t *row = src + rowStride * y;
++                for (uint32_t x = 0; x < width; x++) {
++                    val = std::max(val, uint8_t(std::max(row[x] >> 4, row[x] & 0xF)));
++                    if (val == 0xF) {
++                        return val;
++                    }
++                }
++            }
++
++            return val;
++        }
++
++        // drawTile: the tile drawn with; loadOp: the last load into its TMEM address; palettes: TMEM's
++        // palettes as Rice kept them. False if it can't be computed.
++        inline bool key(const uint8_t *RDRAM, uint32_t rdramSize, const LoadTile &drawTile, uint32_t tlut, const LoadOperation &loadOp, const uint16_t (&palettes)[512], std::string &result) {
++            int bpl;
++            int width, height;
++            uint32_t rdramStart = loadOp.texture.address;
++            const uint32_t commonBytesOffset = (loadOp.tile.uls >> 2) << loadOp.texture.siz >> 1;
++            const uint32_t commonBytesPerRow = loadOp.texture.width << loadOp.texture.siz >> 1;
++            if (loadOp.type == LoadOperation::Type::Tile) {
++                uint16_t tileWidth = (std::max((loadOp.tile.lrs >> 2) - (loadOp.tile.uls >> 2), 0) + 1) & 0x03FF;
++                uint16_t tileHeight = (std::max((loadOp.tile.lrt >> 2) - (loadOp.tile.ult >> 2), 0) + 1) & 0x03FF;
++                tileWidth = (loadOp.tile.masks != 0) ? std::min(tileWidth, uint16_t(1U << loadOp.tile.masks)) : tileWidth;
++                bpl = loadOp.texture.width << loadOp.texture.siz >> 1;
++                width = std::min(tileWidth, loadOp.texture.width);
++                if (loadOp.tile.siz > drawTile.siz) {
++                    width <<= loadOp.tile.siz - drawTile.siz;
++                }
++
++                height = (loadOp.tile.maskt != 0) ? std::min(tileHeight, uint16_t(1U << loadOp.tile.maskt)) : tileHeight;
++                rdramStart = loadOp.texture.address + commonBytesOffset + commonBytesPerRow * (loadOp.tile.ult >> 2);
++            }
++            else if (loadOp.type == LoadOperation::Type::Block) {
++                const int tileWidth = std::max((drawTile.lrs >> 2) - (drawTile.uls >> 2), 0) + 1;
++                const int tileHeight = std::max((drawTile.lrt >> 2) - (drawTile.ult >> 2), 0) + 1;
++                const int maskWidth = (drawTile.masks == 0) ? tileWidth : (1 << drawTile.masks);
++                const int maskHeight = (drawTile.maskt == 0) ? tileHeight : (1 << drawTile.maskt);
++                const bool clamps = (drawTile.masks == 0) || (drawTile.cms & G_TX_CLAMP);
++                const bool clampt = (drawTile.maskt == 0) || (drawTile.cmt & G_TX_CLAMP);
++                width = (clamps && (tileWidth <= 256)) ? std::min(maskWidth, tileWidth) : maskWidth;
++                height = ((clampt && (tileHeight <= 256)) || (maskHeight > 256)) ? std::min(maskHeight, tileHeight) : maskHeight;
++                if (drawTile.siz == G_IM_SIZ_32b) {
++                    bpl = drawTile.line << 4;
++                }
++                else if (loadOp.tile.lrt == 0) {
++                    bpl = drawTile.line << 3;
++                }
++                else {
++                    uint32_t dxt = loadOp.tile.lrt;
++                    if (dxt > 1) {
++                        dxt = reverseDXT(dxt, loadOp.texture.width, loadOp.texture.siz);
++                    }
++
++                    bpl = dxt << 3;
++                }
++
++                rdramStart = loadOp.texture.address + commonBytesOffset + commonBytesPerRow * loadOp.tile.ult;
++            }
++            else {
++                return false;
++            }
++
++            if ((width <= 0) || (height <= 0) || (bpl <= 0)) {
++                return false;
++            }
++
++            // Rice hashes at least this many bytes, even past the texture.
++            const uint64_t expectedSize = uint64_t(height - 1) * bpl + (width << drawTile.siz >> 1);
++            if ((rdramStart & 3) || (uint64_t(rdramStart) + expectedSize > rdramSize)) {
++                return false;
++            }
++
++            const uint8_t *src = RDRAM + rdramStart;
++            const uint32_t crc = crc32(src, width, height, drawTile.siz, bpl);
++            char buffer[64];
++            snprintf(buffer, sizeof(buffer), "%08x#%u#%u", crc, uint32_t(drawTile.fmt), uint32_t(drawTile.siz));
++            result = buffer;
++
++            if (tlut > 0) {
++                const bool ci4 = (drawTile.siz == G_IM_SIZ_4b);
++                const uint8_t cimax = ci4 ? maxCI4(src, width, height, bpl) : maxCI8(src, width, height, bpl);
++                // Rice found a 4-bit texture's palette 32 entries apart, not 16; packs are named by that.
++                const uint16_t *palette = ci4 ? &palettes[(drawTile.palette & 0xF) << 5] : palettes;
++                const uint32_t paletteCrc = crc32(reinterpret_cast<const uint8_t *>(palette), cimax + 1, 1, 2, ci4 ? 32 : 512);
++                snprintf(buffer, sizeof(buffer), "#%08x", paletteCrc);
++                result += buffer;
++            }
++
++            return true;
++        }
++
++        // The key in a Rice file name: between the first '#' and the last '_', lowercase
++        // ("GAME#CRC#FMT#SIZ#PALCRC_ciByRGBA.png").
++        inline bool keyFromFileName(const std::string &fileName, std::string &result) {
++            const size_t firstHash = fileName.find_first_of('#');
++            const size_t lastUnderscore = fileName.find_last_of('_');
++            if ((firstHash == std::string::npos) || (lastUnderscore == std::string::npos) || (lastUnderscore <= firstHash)) {
++                return false;
++            }
++
++            result = fileName.substr(firstHash + 1, lastUnderscore - firstHash - 1);
++            std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) { return char(std::tolower(c)); });
++            return true;
++        }
++    };
++};
+diff --git a/src/hle/rt64_rdp.h b/src/hle/rt64_rdp.h
+index 0cdbf34..2582c5a 100644
+--- a/src/hle/rt64_rdp.h
++++ b/src/hle/rt64_rdp.h
+@@ -107,6 +107,9 @@ namespace RT64 {
+ 
+         struct {
+             LoadOperation lastLoadOpByTMEM[RDP_TMEM_WORDS] = {};
++
++            // TMEM's palettes as Rice kept them: one entry each, laid out as in RDRAM.
++            uint16_t tlut[512] = {};
+         } rice;
+ 
+         GBI *gbi;
+diff --git a/src/hle/rt64_rdp_tmem.cpp b/src/hle/rt64_rdp_tmem.cpp
+index 6051f4e..b06a99f 100644
+--- a/src/hle/rt64_rdp_tmem.cpp
++++ b/src/hle/rt64_rdp_tmem.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "xxHash/xxh3.h"
+ 
++#include "common/rt64_rice_hash.h"
+ #include "common/rt64_tmem_hasher.h"
+ 
+ #include "rt64_state.h"
+@@ -54,7 +55,17 @@ namespace RT64 {
+         uint64_t hash = TMEMHasher::hash(TMEM, loadTile, width, height, tlut, TMEMHasher::CurrentHashVersion);
+         if (hashSet.find(hash) == hashSet.end()) {
+             hashSet.insert(hash);
+-            textureCache->queueGPUUploadTMEM(hash, creationFrame, TMEM, RDP_TMEM_BYTES, width, height, tlut, loadTile, true);
++
++            // Rice packs name textures by a hash of the RDRAM they were loaded from.
++            std::string riceKey;
++            if (areRiceKeysNeeded()) {
++                const LoadOperation &loadOp = state->rdp->rice.lastLoadOpByTMEM[loadTile.tmem];
++                if (!RiceHash::key(state->RDRAM, RDRAMSize + 1, loadTile, tlut, loadOp, state->rdp->rice.tlut, riceKey)) {
++                    riceKey.clear();
++                }
++            }
++
++            textureCache->queueGPUUploadTMEM(hash, creationFrame, TMEM, RDP_TMEM_BYTES, width, height, tlut, loadTile, true, riceKey);
+         }
+ 
+         // Dump memory contents into a file if the process is active.
+diff --git a/src/hle/rt64_state.cpp b/src/hle/rt64_state.cpp
+index 3dd40d6..4158ec7 100644
+--- a/src/hle/rt64_state.cpp
++++ b/src/hle/rt64_state.cpp
+@@ -657,6 +657,15 @@ namespace RT64 {
+                 break;
+             case LoadOperation::Type::TLUT:
+                 rdp->loadTLUTOperation(loadOp.tile, loadOp.texture, false);
++                if (loadOp.tile.tmem >= (RDP_TMEM_WORDS >> 1)) {
++                    const uint32_t first = loadOp.tile.tmem - (RDP_TMEM_WORDS >> 1);
++                    const uint32_t count = (loadOp.tile.lrs >> 2) - (loadOp.tile.uls >> 2) + 1;
++                    const uint32_t address = loadOp.texture.address + (((loadOp.tile.uls >> 2) + (loadOp.tile.ult >> 2) * loadOp.texture.width) << 1);
++                    const uint16_t *RDRAM16 = reinterpret_cast<const uint16_t *>(RDRAM);
++                    for (uint32_t i = 0; (i < count) && (i < 256) && (address + (i << 1) + 2 <= RDRAMSize + 1); i++) {
++                        rdp->rice.tlut[(first + i) ^ 1] = RDRAM16[((address >> 1) + i) ^ 1];
++                    }
++                }
+                 break;
+             };
+         };
+diff --git a/src/render/rt64_rice_packs.h b/src/render/rt64_rice_packs.h
+new file mode 100644
+index 0000000..b368c4c
+--- /dev/null
++++ b/src/render/rt64_rice_packs.h
+@@ -0,0 +1,20 @@
++//
++// RT64
++//
++
++#pragma once
++
++#include <filesystem>
++#include <vector>
++
++namespace RT64 {
++    // Folders of Rice Video hi-res textures ("GAME#CRC#FMT#SIZ..._ciByRGBA.png"), searched after any RT64 packs.
++    // Takes effect the next time the texture cache's replacement directories are loaded or cleared.
++    void setRiceTextureDirectories(const std::vector<std::filesystem::path> &directories);
++    std::vector<std::filesystem::path> getRiceTextureDirectories();
++
++    // Work out the Rice keys of the textures drawn from now on even with no folder set, so that one set later
++    // also applies to textures already seen. Setting a folder does this too.
++    void keepRiceKeys();
++    bool areRiceKeysNeeded();
++};
+diff --git a/src/render/rt64_texture_cache.cpp b/src/render/rt64_texture_cache.cpp
+index 0848f3e..4398785 100644
+--- a/src/render/rt64_texture_cache.cpp
++++ b/src/render/rt64_texture_cache.cpp
+@@ -14,6 +14,7 @@
+ #include "common/rt64_filesystem_directory.h"
+ #include "common/rt64_filesystem_zip.h"
+ #include "common/rt64_load_types.h"
++#include "common/rt64_rice_hash.h"
+ #include "common/rt64_thread.h"
+ #include "common/rt64_tmem_hasher.h"
+ #include "hle/rt64_workload_queue.h"
+@@ -29,6 +30,62 @@ namespace RT64 {
+     static const uint32_t TextureDataPitchAlignment = 256;
+     static const uint32_t TextureDataPlacementAlignment = 512;
+ 
++    static std::mutex riceTextureDirectoriesMutex;
++    static std::vector<std::filesystem::path> riceTextureDirectories;
++    static std::atomic<bool> riceKeysNeeded { false };
++
++    // A Rice texture split in two files ("_rgb.png" and its transparency, "_a.png"), as one: the magic number,
++    // the size of the first file, then both.
++    static const uint32_t RicePairMagic = 0x32504952;
++    static const size_t RicePairHeaderSize = sizeof(uint32_t) * 2;
++
++    struct FileSystemRice : FileSystemDirectory {
++        std::unordered_map<std::string, std::string> alphaPaths; // The "_a.png" of each "_rgb.png" that has one.
++
++        FileSystemRice(const std::filesystem::path &directoryPath) : FileSystemDirectory(directoryPath) { }
++
++        size_t getSize(const std::string &path) const override {
++            const size_t size = FileSystemDirectory::getSize(path);
++            auto it = alphaPaths.find(path);
++            const size_t alphaSize = (it != alphaPaths.end()) ? FileSystemDirectory::getSize(it->second) : 0;
++            return ((size > 0) && (alphaSize > 0)) ? (RicePairHeaderSize + size + alphaSize) : size;
++        }
++
++        bool load(const std::string &path, uint8_t *fileData, size_t fileDataMaxByteCount) const override {
++            const size_t size = FileSystemDirectory::getSize(path);
++            if ((size == 0) || (fileDataMaxByteCount <= RicePairHeaderSize + size) || (alphaPaths.find(path) == alphaPaths.end())) {
++                return FileSystemDirectory::load(path, fileData, fileDataMaxByteCount);
++            }
++
++            const uint32_t header[2] = { RicePairMagic, uint32_t(size) };
++            memcpy(fileData, header, sizeof(header));
++            const size_t alphaOffset = RicePairHeaderSize + size;
++            return FileSystemDirectory::load(path, fileData + RicePairHeaderSize, size) &&
++                FileSystemDirectory::load(alphaPaths.at(path), fileData + alphaOffset, fileDataMaxByteCount - alphaOffset);
++        }
++    };
++
++    void setRiceTextureDirectories(const std::vector<std::filesystem::path> &directories) {
++        std::unique_lock lock(riceTextureDirectoriesMutex);
++        riceTextureDirectories = directories;
++        if (!directories.empty()) {
++            riceKeysNeeded = true;
++        }
++    }
++
++    void keepRiceKeys() {
++        riceKeysNeeded = true;
++    }
++
++    bool areRiceKeysNeeded() {
++        return riceKeysNeeded;
++    }
++
++    std::vector<std::filesystem::path> getRiceTextureDirectories() {
++        std::unique_lock lock(riceTextureDirectoriesMutex);
++        return riceTextureDirectories;
++    }
++
+     ReplacementMap::ReplacementMap() {
+         // Empty constructor.
+     }
+@@ -59,6 +116,9 @@ namespace RT64 {
+         replacementDirectories.clear();
+         resolvedHashVersions.clear();
+         fileSystemStreamResolvedPaths.clear();
++        fileSystemResolvedPaths.clear();
++        fileSystemHashVersions.clear();
++        fileSystemRiceKeys.clear();
+ 
+         usedTexturePoolSize = 0;
+         cachedTexturePoolSize = 0;
+@@ -951,6 +1011,33 @@ namespace RT64 {
+ 
+             break;
+         }
++        case RicePairMagic: {
++            const size_t colorSize = *reinterpret_cast<const uint32_t *>(fileBytes.data() + sizeof(uint32_t));
++            const uint8_t *colorBytes = fileBytes.data() + RicePairHeaderSize;
++            if (fileBytes.size() <= RicePairHeaderSize + colorSize) {
++                break;
++            }
++
++            int width, height, alphaWidth, alphaHeight;
++            stbi_uc *data = stbi_load_from_memory(colorBytes, int(colorSize), &width, &height, nullptr, 4);
++            stbi_uc *alpha = stbi_load_from_memory(colorBytes + colorSize, int(fileBytes.size() - RicePairHeaderSize - colorSize), &alphaWidth, &alphaHeight, nullptr, 4);
++            if (data != nullptr) {
++                // The transparency is the picture's brightness (it's grey). Not the same size: left out.
++                if ((alpha != nullptr) && (width == alphaWidth) && (height == alphaHeight)) {
++                    for (size_t i = 0; i < size_t(width) * size_t(height); i++) {
++                        data[i * 4 + 3] = alpha[i * 4];
++                    }
++                }
++
++                const uint32_t rowPitch = uint32_t(width) * 4;
++                TextureCache::setRGBA32(replacementTexture, device, commandList, data, size_t(height) * rowPitch, uint32_t(width), uint32_t(height), rowPitch, dstUploadResource, resourcePool);
++                loadedTexture = true;
++            }
++
++            stbi_image_free(data);
++            stbi_image_free(alpha);
++            break;
++        }
+         default:
+             // Unknown format.
+             break;
+@@ -1112,6 +1199,12 @@ namespace RT64 {
+                         beforeDecodeBarriers.emplace_back(dstTexture->texture.get(), RenderTextureLayout::GENERAL);
+                     }
+ 
++                    if (!upload.riceKey.empty()) {
++                        std::unique_lock lock(textureMapMutex);
++                        riceKeysByHash[upload.hash] = upload.riceKey;
++                        resolveRiceKey(upload.hash, upload.riceKey);
++                    }
++
+                     addResolvedPaths(upload.hash, upload.width, upload.height, upload.tlut, upload.loadTile, upload.bytesTMEM, upload.decodeTMEM, resolvedPathQueueCopy);
+                 }
+ 
+@@ -1258,7 +1351,7 @@ namespace RT64 {
+         }
+     }
+ 
+-    void TextureCache::queueGPUUploadTMEM(uint64_t hash, uint64_t creationFrame, const uint8_t *bytes, int bytesCount, int width, int height, uint32_t tlut, const LoadTile &loadTile, bool decodeTMEM) {
++    void TextureCache::queueGPUUploadTMEM(uint64_t hash, uint64_t creationFrame, const uint8_t *bytes, int bytesCount, int width, int height, uint32_t tlut, const LoadTile &loadTile, bool decodeTMEM, const std::string &riceKey) {
+         assert(!decodeTMEM || ((width > 0) && (height > 0)));
+ 
+         TextureUpload newUpload;
+@@ -1270,6 +1363,7 @@ namespace RT64 {
+         newUpload.loadTile = loadTile;
+         newUpload.bytesTMEM = (bytes != nullptr) ? std::vector<uint8_t>(bytes, bytes + bytesCount) : std::vector<uint8_t>();
+         newUpload.decodeTMEM = decodeTMEM;
++        newUpload.riceKey = riceKey;
+ 
+         {
+             std::unique_lock queueLock(uploadQueueMutex);
+@@ -1407,6 +1501,16 @@ namespace RT64 {
+     }
+ 
+     void TextureCache::clearReplacementDirectories() {
++        // Rice packs stay loaded on their own.
++        if (!getRiceTextureDirectories().empty()) {
++            loadReplacementDirectories({});
++        }
++        else {
++            clearLoadedReplacementDirectories();
++        }
++    }
++
++    void TextureCache::clearLoadedReplacementDirectories() {
+         // Wait for the streaming threads to be finished.
+         waitForAllStreamThreads(true);
+ 
+@@ -1436,6 +1540,30 @@ namespace RT64 {
+         textureMap.replacementMap.clear(textureMap.evictedTextures);
+     }
+ 
++    // The texture cache must be locked.
++    void TextureCache::resolveRiceKey(uint64_t hash, const std::string &riceKey) {
++        auto &replacementMap = textureMap.replacementMap;
++        for (int32_t i = int32_t(replacementMap.fileSystemRiceKeys.size()) - 1; i >= 0; i--) {
++            auto it = replacementMap.fileSystemRiceKeys[i].find(riceKey);
++            if (it == replacementMap.fileSystemRiceKeys[i].end()) {
++                continue;
++            }
++
++            auto &resolvedPaths = replacementMap.fileSystemResolvedPaths[i];
++            if (resolvedPaths.find(hash) == resolvedPaths.end()) {
++                const ReplacementConfiguration defaults;
++                ReplacementResolvedPath &resolvedPath = resolvedPaths[hash];
++                resolvedPath.fileSystemIndex = uint32_t(i);
++                resolvedPath.textureHash = hash;
++                resolvedPath.relativePath = it->second;
++                resolvedPath.resolvedOperation = defaults.defaultOperation;
++                resolvedPath.resolvedShift = defaults.defaultShift;
++            }
++
++            break;
++        }
++    }
++
+     void TextureCache::reloadReplacements(bool clearQueue, uint64_t exclusiveDbHash) {
+         // Queue all currently loaded hashes to detect replacements with.
+         {
+@@ -1460,7 +1588,7 @@ namespace RT64 {
+     }
+     
+     bool TextureCache::loadReplacementDirectories(const std::vector<ReplacementDirectory> &replacementDirectories) {
+-        clearReplacementDirectories();
++        clearLoadedReplacementDirectories();
+ 
+         std::unique_lock lock(textureMapMutex);
+         textureMap.replacementMap.replacementDirectories = replacementDirectories;
+@@ -1469,6 +1597,55 @@ namespace RT64 {
+         std::vector<std::unordered_map<uint64_t, ReplacementResolvedPath>> fileSystemResolvedPaths;
+         std::vector<uint32_t> fileSystemHashVersions;
+         std::vector<std::unordered_set<std::string>> fileSystemStreamSets;
++        std::vector<std::unordered_map<std::string, std::string>> fileSystemRiceKeys;
++
++        // Rice packs come first, so any RT64 pack is searched before them. Their files are found by the
++        // Rice keys of the textures as they're uploaded (resolveRiceKey).
++        for (const std::filesystem::path &riceDirectory : getRiceTextureDirectories()) {
++            std::error_code ec;
++            if (!std::filesystem::is_directory(riceDirectory, ec)) {
++                continue;
++            }
++
++            std::unique_ptr<FileSystemRice> fileSystem = std::make_unique<FileSystemRice>(riceDirectory);
++            std::unordered_map<std::string, std::string> riceKeys;
++            std::unordered_map<std::string, std::string> riceColorKeys; // "_rgb" files, without their transparency.
++            std::unordered_map<std::string, std::string> riceAlphaKeys; // "_a" files, only that.
++            for (const std::string &relativePath : *fileSystem) {
++                const std::filesystem::path relativePathFs = std::filesystem::u8path(relativePath);
++                const std::string fileExtension = ReplacementDatabase::toLower(relativePathFs.extension().u8string());
++                std::string riceKey;
++                if (ReplacementDatabase::isExtensionKnown(fileExtension) && RiceHash::keyFromFileName(relativePathFs.filename().u8string(), riceKey)) {
++                    const std::string stem = ReplacementDatabase::toLower(relativePathFs.stem().u8string());
++                    const std::string kind = stem.substr(stem.find_last_of('_') + 1);
++                    auto &keys = (kind == "a") ? riceAlphaKeys : (kind == "rgb") ? riceColorKeys : riceKeys;
++                    keys.emplace(riceKey, FileSystem::toForwardSlashes(relativePath));
++                }
++            }
++
++            // A whole picture is used before one in two files.
++            for (const auto &it : riceColorKeys) {
++                if (riceKeys.emplace(it.first, it.second).second) {
++                    auto alphaIt = riceAlphaKeys.find(it.first);
++                    if (alphaIt != riceAlphaKeys.end()) {
++                        fileSystem->alphaPaths.emplace(it.second, alphaIt->second);
++                    }
++                }
++            }
++
++            if (riceKeys.empty()) {
++                continue;
++            }
++
++            fileSystems.emplace_back(std::move(fileSystem));
++            fileSystemResolvedPaths.emplace_back();
++            fileSystemHashVersions.emplace_back(TMEMHasher::CurrentHashVersion);
++            fileSystemStreamSets.emplace_back();
++            fprintf(stderr, "Rice texture pack folder: %zu textures.\n", riceKeys.size());
++            fileSystemRiceKeys.emplace_back(std::move(riceKeys));
++        }
++
++        const uint32_t riceFileSystemCount = uint32_t(fileSystems.size());
+         for (const ReplacementDirectory &replacementDirectory : replacementDirectories) {
+             if (std::filesystem::is_regular_file(replacementDirectory.dirOrZipPath)) {
+                 std::unique_ptr<FileSystem> fileSystem = FileSystemZip::create(replacementDirectory.dirOrZipPath, replacementDirectory.zipBasePath);
+@@ -1481,6 +1658,7 @@ namespace RT64 {
+                 fileSystemResolvedPaths.emplace_back();
+                 fileSystemHashVersions.emplace_back();
+                 fileSystemStreamSets.emplace_back();
++                fileSystemRiceKeys.emplace_back();
+             }
+             else if (std::filesystem::is_directory(replacementDirectory.dirOrZipPath)) {
+                 std::unique_ptr<FileSystem> fileSystem = FileSystemDirectory::create(replacementDirectory.dirOrZipPath);
+@@ -1490,11 +1668,12 @@ namespace RT64 {
+                 }
+ 
+                 // Only enable that file system is a directory if it's only one directory.
+-                textureMap.replacementMap.fileSystemIsDirectory = (replacementDirectories.size() == 1);
++                textureMap.replacementMap.fileSystemIsDirectory = (replacementDirectories.size() == 1) && (riceFileSystemCount == 0);
+                 fileSystems.emplace_back(std::move(fileSystem));
+                 fileSystemResolvedPaths.emplace_back();
+                 fileSystemHashVersions.emplace_back();
+                 fileSystemStreamSets.emplace_back();
++                fileSystemRiceKeys.emplace_back();
+             }
+             else {
+                 fprintf(stderr, "Failed to identify what type of filesystem the path is.\n");
+@@ -1511,6 +1690,10 @@ namespace RT64 {
+             std::vector<uint8_t> mipCacheBytes;
+             std::vector<std::unique_ptr<RenderBuffer>> uploadBuffers;
+             std::set<uint32_t> knownHashVersions;
++            if (riceFileSystemCount > 0) {
++                knownHashVersions.insert(TMEMHasher::CurrentHashVersion);
++            }
++
+             for (int32_t i = int32_t(fileSystems.size()) - 1; i >= 0; i--) {
+                 if (fileSystems[i]->load(ReplacementDatabaseFilename, databaseBytes)) {
+                     try {
+@@ -1563,6 +1746,10 @@ namespace RT64 {
+         textureMap.replacementMap.fileSystemHashVersions = std::move(fileSystemHashVersions);
+         textureMap.replacementMap.fileSystemStreamSets = std::move(fileSystemStreamSets);
+         textureMap.replacementMap.fileSystemStreamResolvedPaths.resize(fileSystemCount);
++        textureMap.replacementMap.fileSystemRiceKeys = std::move(fileSystemRiceKeys);
++        for (const auto &it : riceKeysByHash) {
++            resolveRiceKey(it.first, it.second);
++        }
+ 
+         // Queue all textures that must be preloaded to the stream queues.
+         bool texturesPreloaded = false;
+diff --git a/src/render/rt64_texture_cache.h b/src/render/rt64_texture_cache.h
+index 9131697..54dddb5 100644
+--- a/src/render/rt64_texture_cache.h
++++ b/src/render/rt64_texture_cache.h
+@@ -19,6 +19,7 @@
+ 
+ #include "rt64_descriptor_sets.h"
+ #include "rt64_render_worker.h"
++#include "rt64_rice_packs.h"
+ #include "rt64_shader_library.h"
+ #include "rt64_texture.h"
+ 
+@@ -44,6 +45,7 @@ namespace RT64 {
+         LoadTile loadTile;
+         std::vector<uint8_t> bytesTMEM;
+         bool decodeTMEM;
++        std::string riceKey;
+     };
+ 
+     struct LowMipCacheTexture {
+@@ -86,6 +88,7 @@ namespace RT64 {
+         std::vector<uint32_t> fileSystemHashVersions;
+         std::vector<std::unordered_set<std::string>> fileSystemStreamSets;
+         std::vector<std::unordered_multimap<std::string, ReplacementResolvedPath>> fileSystemStreamResolvedPaths;
++        std::vector<std::unordered_map<std::string, std::string>> fileSystemRiceKeys; // Rice key -> relative path, Rice file systems only.
+         std::vector<ReplacementDirectory> replacementDirectories;
+         uint64_t usedTexturePoolSize = 0;
+         uint64_t cachedTexturePoolSize = 0;
+@@ -229,11 +232,12 @@ namespace RT64 {
+         std::mutex uploadResourcePoolMutex;
+         uint32_t lockCounter;
+         bool developerMode;
++        std::unordered_map<uint64_t, std::string> riceKeysByHash; // Every Rice key seen, to resolve again when packs change.
+ 
+         TextureCache(RenderWorker *directWorker, RenderWorker *copyWorker, uint32_t threadCount, const ShaderLibrary *shaderLibrary);
+         ~TextureCache();
+         void uploadThreadLoop();
+-        void queueGPUUploadTMEM(uint64_t hash, uint64_t creationFrame, const uint8_t *bytes, int bytesCount, int width, int height, uint32_t tlut, const LoadTile &loadTile, bool decodeTMEM);
++        void queueGPUUploadTMEM(uint64_t hash, uint64_t creationFrame, const uint8_t *bytes, int bytesCount, int width, int height, uint32_t tlut, const LoadTile &loadTile, bool decodeTMEM, const std::string &riceKey = std::string());
+         void waitForGPUUploads();
+         void addResolvedPaths(uint64_t hash, uint32_t width, uint32_t height, uint32_t tlut, const LoadTile &loadTile, const std::vector<uint8_t> &bytesTMEM, bool decodeTMEM, std::vector<ReplacementResolvedPath> &resolvedPaths, uint64_t exclusiveDbHash = 0);
+         bool useTexture(uint64_t hash, uint64_t submissionFrame, uint32_t &textureIndex, interop::float2 &textureScale, interop::float3 &textureDimensions, bool &textureReplaced, bool &hasMipmaps, bool &shiftedByHalf);
+@@ -241,6 +245,8 @@ namespace RT64 {
+         bool addReplacement(uint64_t hash, const std::string &relativePath, ReplacementShift shift);
+         bool hasReplacement(uint64_t hash);
+         void clearReplacementDirectories();
++        void clearLoadedReplacementDirectories();
++        void resolveRiceKey(uint64_t hash, const std::string &riceKey);
+         void reloadReplacements(bool clearQueue, uint64_t exclusiveDbHash = 0);
+         bool loadReplacementDirectory(const ReplacementDirectory &replacementDirectory);
+         bool loadReplacementDirectories(const std::vector<ReplacementDirectory> &replacementDirectories);

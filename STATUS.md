@@ -5,6 +5,39 @@ PROGRESS.md has the short version.
 
 # Log
 
+## 2026-12-24, release prep (0.1.14): PAL mods, texture packs
+
+PC and Android netplay played fine on the 83fea2c build (the user's test).
+Version 0.1.14: main.cpp, packaging scripts, BUILDING.md, Android
+versionName 0.1.14, versionCode 4. The join code server fix is deployed.
+
+## 2026-12-24, round 214: PAL mods, texture packs
+
+**PAL mods.** PAL's mod ID is `trw.pal` (it was empty: mods off), so a mod
+names its ROM and the loader runs only the running ROM's. Tested with a hook
+mod built per ROM (snprecomp's template, our syms files): with both
+installed, each ROM loaded its own, and an entry hook and a return hook ran
+on both. ROM patches (`patch.bps`) untested. docs/MODS.md.
+
+**RT64 packs.** The frontend has the code but leaves registering the content
+type (`rt64.json`) and `.rtz` to the project: src/main/texture_packs.cpp.
+
+**Rice packs.** lib-patches/rt64/0024, from snprecomp's 0020 (same keys),
+plus: `_rgb.png` with `_a.png` is loaded as one picture (either file could be
+picked before), a whole picture goes before a split one, and the keys are
+always worked out, so packs can be turned on or added in a match. Off in
+netplay, as mods are.
+
+**Mods lost after netplay.** `disable_all_mods_unsaved` (runtime patch 0005)
+left mods.json alone, but starting the game saves it for the game mode, with
+the session's empty list. The choice from before the session is saved now.
+
+Tested on Linux with made-up packs of flat colours: both kinds on both ROMs,
+the RT64 one first where both have a texture, the split files' transparency,
+the option on and off while running, all off in a netplay pair. On the title
+screens 251 of 253 textures have the same hashes on US and PAL. Not tested
+with a real Rage Wars pack, nor on Android (Install Pack) or Windows.
+
 ## 2026-12-22, release prep (0.1.13): Character Hands, PAL language
 
 Gap check of Character Hands and the PAL fixes (round 213). Version

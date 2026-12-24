@@ -28,7 +28,10 @@ By [wootbeer](https://github.com/wootbeer).
   and the same ROM (USA or PAL); the public games list says which.
 - Crossplay: PC and Android play together in the same netplay match.
 - USA and PAL ROMs. The PAL one has English, French and Italian
-  (Options in the game), and mods are USA only.
+  (Options in the game).
+- Mods, on both ROMs. A mod is made for one ROM, and the Mods tab lists the
+  ones for yours.
+- Texture packs: RT64 packs and Rice packs made for emulators.
 - Earn medals in bot matches.
 - Character Hands: your first-person hands match the character you picked.
 - Co-op Frag Tag trial bug fixed (needs the 1.0 USA ROM).
@@ -110,8 +113,18 @@ phones play together: a match can mix Windows, Linux, Steam Deck and Android.
   with the host's public IP instead of the code.
 - If the game keeps waiting for someone, the host can raise **Input delay**.
 
-Not used online: Controller Paks (saves), custom music, custom crosshairs and
-mods.
+Not used online: Controller Paks (saves), custom music, custom crosshairs,
+texture packs and mods.
+
+## Texture Packs
+- **RT64 packs** (`.rtz`): **Install Mods** in the Mods tab.
+- **Rice packs** (emulator `hires_texture` packs, `.png` files): put the pack's
+  folder in `texture_packs`. **Open Folder** under Texture Packs, at the bottom
+  of the Graphics tab, opens it, and **Reload** loads a pack you just added. On
+  Android, use **Install Pack** there with the pack's `.zip`.
+
+Most packs should work on both ROMs. If both kinds change the same texture, the
+RT64 one is used. To make mods, see [docs/MODS.md](docs/MODS.md).
 
 ## Download
 Get the latest build from the [Releases](https://github.com/wootbeer/PaxDino/releases) page.
@@ -191,6 +204,8 @@ See [CHANGELOG.md](CHANGELOG.md).
   contributors, the launcher and input layer
 - The CRT filter is based on Timothy Lottes' CRT shader, and the LCD filter on
   LCD3x by Gigaherz (both public domain)
+- The Rice texture pack support follows RT64's texture_hasher, based on
+  GlideN64 and Rice Video (GPL)
 - [dr_mp3, dr_flac and dr_wav](https://github.com/mackron/dr_libs) by David
   Reid and [stb_vorbis](https://github.com/nothings/stb) by Sean Barrett (both
   public domain), the custom music decoders

@@ -13,9 +13,9 @@ To release:
 2. Build the Windows zip, the Linux tarball and the Android APK. The APK comes from
    `./gradlew assembleRelease` in `android/` with no `keystore.properties`, so it's named
    `PaxDino-<version>-android-unsigned.apk`.
-3. Make a draft release for the version's tag (as `v0.1.13`) with the three files attached and the
+3. Make a draft release for the version's tag (as `v0.1.14`) with the three files attached and the
    version's changelog section as its notes.
-4. Push the tag (`git push origin v0.1.13`). The Sign Android APK workflow then swaps the unsigned
+4. Push the tag (`git push origin v0.1.14`). The Sign Android APK workflow then swaps the unsigned
    APK for the signed `PaxDino-<version>-android.apk`. It can also be run from the Actions tab
    (Sign Android APK > Run workflow) with the tag.
 5. Once the signed APK is on the draft, publish it.

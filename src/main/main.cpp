@@ -7,9 +7,8 @@
 // RecompFrontend loads itself), each with its license in assets/, and our
 // own icons (tools/make_icons.py).
 //
-// Not done yet: no mod/texture-pack content types. The launcher menu is the
-// library's default one, less Controls and Mods (tabs of Settings), plus
-// Netplay and Add to Steam (launcher_init below).
+// The launcher menu is the library's default one, less Controls and Mods
+// (tabs of Settings), plus Netplay and Add to Steam (launcher_init below).
 
 #include <algorithm>
 #include <cstdio>
@@ -80,6 +79,7 @@ extern char** environ;
 #include "trw_launcher_art.h"
 #include "trw_presets.h"
 #include "trw_music.h"
+#include "trw_texture_packs.h"
 
 #if defined(TRW_HAS_APP_ICON)
 #include "icon_bytes.h"
@@ -126,7 +126,7 @@ namespace trw {
 
 static const std::string program_name = "PaxDino: Rage Wars Recomp";
 static const std::u8string program_id = u8"trwrecomp";
-static const std::string version_string = "0.1.13";
+static const std::string version_string = "0.1.14";
 
 template <typename... Ts>
 [[noreturn]] static void exit_error(const char* fmt, Ts... args) {
@@ -811,8 +811,9 @@ std::vector<recomp::GameEntry> supported_games = {
         .internal_name = "Turok: Rage Wars",
         .display_name = "Turok: Rage Wars (PAL)",
         .game_id = u8"trw.n64.pal",
-        // No mods: they're made against the US ROM's code.
-        .mod_game_id = "",
+        // Its own ID: a mod is made against one ROM's code (every address
+        // differs), so a US mod must never load here.
+        .mod_game_id = "trw.pal",
         .save_type = recomp::SaveType::AllowAll,
         .thumbnail_bytes = {},
         .is_enabled = true,
@@ -942,7 +943,7 @@ namespace {
             "Built with N64Recomp and N64ModernRuntime by Mr-Wiseguy and contributors, "
             "RT64 by Dario and contributors, and RecompFrontend by the N64Recomp contributors. "
             "Also uses SDL, RmlUi, SDL_GameControllerDB, dr_libs by David Reid, stb_vorbis by Sean Barrett, "
-            "Timothy Lottes' CRT shader and LCD3x by Gigaherz. "
+            "Timothy Lottes' CRT shader and LCD3x by Gigaherz. Rice texture packs after RT64, GlideN64 and Rice Video. "
             "PromptFont by Yukari \"Shinmera\" Hafner, available at https://shinmera.com/promptfont. "
             "Turok: Rage Wars belongs to its rights holders. PaxDino isn't connected with them, "
             "and needs your own copy of the game.",
@@ -1302,12 +1303,14 @@ int main(int argc, char** argv) {
     recompui::config::create_sound_tab();
     trw::config::add_extra_tabs();
     trw::online_menu::create_netplay_tab();
-    // Last on the strip: there are no mods for this game yet.
+    // Last on the strip.
     recompui::config::create_mods_tab();
     trw::presets::note_first_launch();
     recompui::config::finalize();
     plume::deviceLostCallback = on_graphics_device_lost;
     trw::presets::apply_first_launch();
+    trw::texture_packs::register_rt64_packs();
+    trw::texture_packs::apply();
 #if defined(__ANDROID__)
     trw::android::load_gpu_driver();
 #endif

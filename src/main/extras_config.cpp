@@ -13,6 +13,7 @@
 #include "ultramodern/ultramodern.hpp"
 #include "trw_crosshair.h"
 #include "trw_music.h"
+#include "trw_texture_packs.h"
 #if defined(__ANDROID__)
 #include "trw_android.h"
 #endif
@@ -175,6 +176,8 @@ void trw::config::add_graphics_options(recomp::config::Config& graphics) {
                 recompui::config::get_graphics_config().update_option_value("no_menu_scanlines", true);
             }
         });
+
+    trw::texture_packs::add_option(graphics);
 
 #if defined(__ANDROID__)
     trw::android::add_gpu_driver_option(graphics);
